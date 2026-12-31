@@ -298,17 +298,22 @@ only) vs. when full browser verification is still warranted.
 
 9. **Better projectile/impact feedback.** Traveling `*` projectiles for
    the acid lob (currently instant), screen-shake (1-cell jitter) on
-   boss death and leaks, brief red flash of the status HP when hit.
+   boss death. (Shipped: red edge flash on a leak, HP turning amber/red,
+   health bars on wounded monsters and damaged towers.)
 10. **Intro/outro flavor.** Randomized NetHack-style level entry messages
     per Dlvl (beyond the current single descend message), an oracle room
     with hint text. (The `--More--` convention itself is shipped — reuse
     it for these too, don't invent a second "press a key" pattern.)
-11. **Mobile/touch support.** Tap = click already works; add a bottom
-    touch toolbar for tower selection and wave start when
-    `pointer: coarse`.
+11. **Phone layout.** Tap and the row-23 buttons cover every control
+    except the hotkey-only toggles, but 80 columns is tiny on a phone
+    held upright; that needs a zoomed or scrolling view.
 12. **Difficulty settings.** Title-screen choice: Tourist (easy) /
     Valkyrie (normal) / Wizard (hard) mapping to starting HP/gold and
     `waveHpScale`/`dlvlMul` slope.
+
+**Tried, not shipped:** a flatter wave budget curve (10 x 1.38^(w-1)
+instead of 8 x 1.5^(w-1)), to soften runs that lose all 20 HP in one late
+wave. It looked better on 16 seeds, but not on 24 fresh ones.
 
 ## Explicitly rejected (don't redo these debates)
 - Openable/closable doors (animals can't open, humanoids can): decided

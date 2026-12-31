@@ -219,7 +219,7 @@ The `<script>` is organized top-to-bottom in sections (marked with
    `G.unlocked` — it never re-locks and, like `G.gold`/`G.plevel`,
    survives `descend()` and only resets in `resetGame()`. `menuOptions()`
    dispatches on `G.unlocked[n]` for each buildable-here type: locked
-   shows an `Unlock <name> ($cost, one-time)` option (`keepOpen: true`,
+   shows an `Unlock <name> ($cost)` option (`keepOpen: true`,
    same as upgrade/sell, so the menu naturally shows the real build
    option on its next fresh `menuOptions()` call once you've paid);
    unlocked shows the normal build option. `buildTower()` also checks
@@ -230,13 +230,14 @@ The `<script>` is organized top-to-bottom in sections (marked with
    conflate the two when adding a 7th tower type.
    Both charge-limited towers (`TOWERS[1]` Archer, `TOWERS[5]` Wand of
    Lightning) have limited `maxCharges`, scaling with level via
-   `towerMaxCharges(t)` (×1.5 per level, up to `MAX_LVL` = 4) and
+   `towerMaxCharges(t)` (×1.5 per level) and
    regenerating passively at `CHARGE_REGEN` charges/sec even while off
    cooldown or mid-wave; enchanting a wand (`upgradeTower`) refills it to
    its new max. A depleted wand renders dimmed (`empty` check in the
    tower draw loop) and simply stops firing — `updateTowers` `continue`s
    past it without resetting `t.cd`, so it fires again the instant a
-   charge trickles back in. (Design note, direct from the user: nothing
+   charge trickles back in. `restockTowers()` also returns `RESTOCK_FRAC`
+   (half) of the missing charges after each wave. (Design note, direct from the user: nothing
    should be perfect and everything should be useful. Concretely this
    means resources ebb and flow rather than being purely one-directional
    — wands drain and recharge, walls take damage and can be repaired,
@@ -535,6 +536,14 @@ The `<script>` is organized top-to-bottom in sections (marked with
    `setForesight` warns one wave ahead, and the kill branch hands over
    `G.bones.inv`. All storage access goes through `loadJSON`/`saveJSON`,
    which swallow errors, so the game is unchanged without storage.
+   **Saved run:** `saveGame()` writes `yatd.save` at each build phase
+   (wave clear, `descend()`, `startWave()`, and when the page is hidden);
+   it's a no-op mid-wave, so leaving then resumes at that wave's start.
+   `die()` and `resetGame()` delete it. The title offers to resume
+   (`restoreGame()`) or `N` for a new game. **A new `G` field that must
+   survive a reload goes in `SAVE_KEYS`; a new module-level per-level value
+   (like `ALTARS`/`SHOP`) needs a line in both `saveGame()` and
+   `restoreGame()`.** Bump `SAVE_VERSION` if old saves would break.
    Abandoned towers aren't a total loss: `descend()` sums
    `Math.floor(t.spent * DESCEND_REFUND_MULT)` (0.4) across `G.towers`
    before clearing them and adds it to `G.gold`, folded into the same
@@ -697,6 +706,27 @@ The `<script>` is organized top-to-bottom in sections (marked with
    lost have their own draw functions. Full redraw is cheap; don't add
    dirty-tracking.
 
+   **Route and range preview:** `traceRoute(flow)` follows a flow field
+   from `<` to `>`; `drawRoute()` tints those cells with pulses running
+   toward `>`. During the build phase it shows `G.flow` (`v` toggles
+   `G.showRoute`). While a build menu is open on a buildable tile it shows
+   the route as it WOULD be, in amber, from `routeIfBuilt(x,y)`, which also
+   feeds the menu's "Route 143 -> 151 steps" line. That result is memoized
+   on the tile and the `G.flow` object, because it's asked for every frame.
+   The menu also previews the hovered option's range. Tower ranges pass
+   `los: true` to `drawRange()`, so only cells the tower can really hit are
+   tinted. Steps come from `G.flow`, i.e. ground monsters, not flyers.
+
+   **Bars:** `putBar(x,y,frac,fg)` puts a thin health bar on a cell, drawn
+   by `blit()`. Any later `put()` on the cell clears it, so popups cover
+   bars by themselves. Call it after the glyph's `put()`.
+
+   **Message line:** a fresh message wraps to as many as 3 rows over the
+   map; after 6s it shrinks to one. **Buttons:** `uiButtons()` is the one
+   list of clickable controls on row 23, used by both `drawGame()` and
+   `mousedown`. They take about 27 columns, so hints on that row
+   (including `FORESIGHT` lines) should stay under about 52 characters.
+
    **DECgraphics walls (on by default, `g` toggles `G.decGraphics`):**
    `drawMap()` swaps each `-`/`|` cell for a box-drawing piece chosen by
    `wallGlyph(x,y)` from which orthogonal neighbors are also wall or door
@@ -721,9 +751,8 @@ The `<script>` is organized top-to-bottom in sections (marked with
    currently legal — e.g. re-opens automatically showing build options
    the instant you sell a tower, since the tile's options changed but
    `G.menu` still points at the same `{x,y}`. `menuLayout(x, y)` wraps
-   it and adds `headerLines` (1 for an existing tower's live stats
-   readout — dmg/range/charges or hp — 0 for a build menu, which has no
-   single tower's stats to show); `menuBox(x,y,n)` computes the popup's
+   it and adds `headerLines` (2 for an existing tower's live stats, 1 for
+   the route preview on a buildable tile, else 0); `menuBox(x,y,n)` computes the popup's
    on-screen box (clamped to stay within map rows/columns) from a total
    line count that must include `headerLines`. `drawMenu()` and the
    `mousedown` handler's click-hit-test both call `menuLayout`/`menuBox`
@@ -772,7 +801,10 @@ The `<script>` is organized top-to-bottom in sections (marked with
    `setLore(type)` are the only correct way to mutate
    `G.overlay`/`G.menu`/`G.targeting`/`G.lore`; they call
    `autoPause()`/`autoResume()` on the open/close transition. Never
-   assign any of those four fields directly.
+   assign any of those fields directly. `setConfirm()` (the "Really
+   abandon this game?" prompt on `R`) works the same way. All of them go
+   through `syncPause()`, which looks at whether ANY popup is open: they can
+   stack, and closing the top one must not resume the wave under the others.
    `G.autoPaused` tracks *why* it's paused so a manual `SPACE` pause (or
    a boss-kill or player-level-up pause, see section 4 / section 3) is
    never silently undone by closing a menu/targeting arm/lore popup that

@@ -46,6 +46,10 @@
     background: radial-gradient(ellipse at center,
       rgba(0,0,0,0) 55%, rgba(0,0,0,0.55) 100%);
   }
+  .hurt { position: absolute; inset: 0; pointer-events: none; opacity: 0;
+    background: radial-gradient(ellipse at center, rgba(255,40,30,0) 45%, rgba(255,40,30,0.45) 100%); }
+  .hurt.on { animation: hurt 0.45s ease-out; }
+  @keyframes hurt { from { opacity: 1; } to { opacity: 0; } }
   @keyframes flicker {
     0%,100% { opacity: 1; }
     31%  { opacity: .96; }
@@ -61,6 +65,7 @@
     <canvas id="screen"></canvas>
     <div class="scanlines"></div>
     <div class="vignette"></div>
+    <div class="hurt" id="hurt"></div>
   </div>
 </div>
 <script>
@@ -92,19 +97,25 @@ window.addEventListener("resize", fitCanvas);
 const buf = [];
 for (let y = 0; y < ROWS; y++) {
   buf.push([]);
-  for (let x = 0; x < COLS; x++) buf[y].push({ ch: " ", fg: "#4a7a4a", bg: null });
+  for (let x = 0; x < COLS; x++) buf[y].push({ ch: " ", fg: "#4a7a4a", bg: null, bar: 0, barFg: null });
 }
 function put(x, y, ch, fg, bg) {
   if (x < 0 || y < 0 || x >= COLS || y >= ROWS) return;
   const c = buf[y][x];
-  c.ch = ch; c.fg = fg; if (bg !== undefined) c.bg = bg;
+  c.ch = ch; c.fg = fg; c.bar = 0; if (bg !== undefined) c.bg = bg;
 }
 function text(x, y, s, fg, bg) {
   for (let i = 0; i < s.length; i++) put(x + i, y, s[i], fg, bg);
 }
+// a thin health bar along the bottom of a cell; any later put() on the
+// cell clears it, so popups cover bars without special handling
+function putBar(x, y, frac, fg) {
+  if (x < 0 || y < 0 || x >= COLS || y >= ROWS) return;
+  buf[y][x].bar = Math.max(0.1, Math.min(1, frac)); buf[y][x].barFg = fg;
+}
 function clearBuf() {
   for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-    const c = buf[y][x]; c.ch = " "; c.fg = "#4a7a4a"; c.bg = null;
+    const c = buf[y][x]; c.ch = " "; c.fg = "#4a7a4a"; c.bg = null; c.bar = 0;
   }
 }
 // box-drawing walls (DECgraphics, see drawMap) are stroked as real lines
@@ -141,6 +152,10 @@ function blit() {
     else if (c.ch !== " ") {
       ctx.fillStyle = c.fg;
       ctx.fillText(c.ch, x * CW + CW / 2, y * CH + CH / 2 + 1);
+    }
+    if (c.bar) {
+      ctx.fillStyle = "#2a2a22"; ctx.fillRect(x * CW + 1, y * CH + CH - 3, CW - 2, 2);
+      ctx.fillStyle = c.barFg; ctx.fillRect(x * CW + 1, y * CH + CH - 3, (CW - 2) * c.bar, 2);
     }
   }
 }
@@ -769,8 +784,8 @@ const DRAGON_COLORS = [
   { name: "white dragon", fg: "#e8f8ff", immuneTo: "cold",
     lore: "The dungeon's ancient guardian and this level's boss -- its scales run white, and the cold doesn't touch it at all." },
 ];
-function pickDragon() {
-  const v = DRAGON_COLORS[ri(0, DRAGON_COLORS.length - 1)];
+function pickDragon() { setDragon(DRAGON_COLORS[ri(0, DRAGON_COLORS.length - 1)]); }
+function setDragon(v) {
   MONSTERS.D.name = v.name;
   MONSTERS.D.fg = v.fg;
   MONSTERS.D.immuneTo = v.immuneTo;
@@ -899,7 +914,7 @@ function setForesight() {
   if (!groups) { G.foresight = ""; return; }
   let s;
   if (groups.some(g => g.t === "ghost")) {
-    s = "You feel a chill.  Something you once were is waiting.";
+    s = "You feel a chill.  Something you once were waits.";
   } else if (groups.some(g => g.t === "D")) {
     const d = MONSTERS.D;
     s = "You smell a " + d.name + "!" +
@@ -953,6 +968,8 @@ const G = {
   menu: null,                          // { x, y } tile whose action menu is open
   targeting: null,                     // { kind, radius } while aiming a scroll/wand
   lore: null,                          // creep type key whose lore popup is open
+  confirm: false,                      // waiting for y/n on "Really restart?"
+  showRoute: true,                     // build phase: draw the way monsters will walk (v toggles)
   cursor: { x: 40, y: 10, on: false },
   hover: { x: -1, y: -1 },
   speed: 1, autoStart: false, overlay: null, paused: false, autoPaused: false,
@@ -981,28 +998,22 @@ function autoPause() {
 function autoResume() {
   if (G.autoPaused) { G.paused = false; G.autoPaused = false; }
 }
-function setOverlay(name) {
-  if (name && !G.overlay) autoPause();
-  else if (!name && G.overlay) autoResume();
-  G.overlay = name;
+// pause follows whether ANY popup is open, not the one being closed --
+// they can stack (help over a tile menu), and closing the top one must
+// not restart the wave underneath the other
+function syncPause() {
+  if (G.overlay || G.menu || G.targeting || G.lore || G.confirm) autoPause();
+  else autoResume();
 }
-function setMenu(m) {
-  if (m && !G.menu) autoPause();
-  else if (!m && G.menu) autoResume();
-  G.menu = m;
-}
-function setTargeting(t) {
-  if (t && !G.targeting) autoPause();
-  else if (!t && G.targeting) autoResume();
-  G.targeting = t;
-}
-function setLore(type) {
-  if (type && !G.lore) autoPause();
-  else if (!type && G.lore) autoResume();
-  G.lore = type;
-}
+function setOverlay(name) { G.overlay = name; syncPause(); }
+function setMenu(m) { G.menu = m; syncPause(); }
+function setTargeting(t) { G.targeting = t; syncPause(); }
+function setLore(type) { G.lore = type; syncPause(); }
+// "Really restart?" -- R is one shift-slip away from r(ead)
+function setConfirm(on) { G.confirm = on; syncPause(); }
 
 function resetGame() {
+  saveJSON("yatd.save", null); SAVED = null;
   G.dlvl = 1; G.levelMod = null; G.killedBy = null; G.epitaph = ""; G.altarReadyAt = 0;
   if (levelFresh) levelFresh = false;      // keep the title-screen dungeon
   else { genLevel(); genWaves(G.dlvl); }   // every later game is a new one
@@ -1011,7 +1022,7 @@ function resetGame() {
   G.state = "build"; G.gold = 40; G.hp = 20; G.wave = 0;
   G.score = 0; G.kills = 0; G.xp = 0; G.plevel = 1; G.unlocked = { 1: true, 6: true };
   G.towers = []; G.creeps = []; G.fx = []; G.log = [];
-  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null;
+  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null; G.confirm = false;
   G.speed = 1; G.autoStart = false; G.overlay = null; G.paused = false; G.autoPaused = false;
   setFlow();          // no towers on a fresh level, but keeps shape consistent
   G.flowFly = computeFlow(null, true); // static per level -- only walls/rock stop flyers
@@ -1041,7 +1052,7 @@ function descend() {
   const refund = G.towers.reduce((sum, t) => sum + Math.floor(t.spent * DESCEND_REFUND_MULT), 0);
   G.gold += refund;
   G.towers = []; G.creeps = []; G.fx = [];
-  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null;
+  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null; G.confirm = false;
   G.hp = Math.min(G.maxHp, G.hp + Math.round(G.maxHp * 0.25));
   setFlow();
   G.flowFly = computeFlow(null, true);
@@ -1076,6 +1087,42 @@ function loadJSON(k, def) {
 function saveJSON(k, v) {
   try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
 }
+// The run is saved at each build phase, so closing the tab doesn't end it.
+// Leaving mid-wave resumes at the start of that wave.  Dying or starting
+// over deletes the save: like NetHack's, it's a bookmark, not an undo.
+// Every G field that must survive a reload belongs in SAVE_KEYS.
+const SAVE_KEYS = ["gold", "hp", "maxHp", "dlvl", "wave", "score", "kills", "xp", "plevel", "unlocked", "inv",
+  "towers", "bones", "seed", "time", "altarReadyAt", "foresight", "autoStart", "speed", "decGraphics", "showRoute"];
+const SAVE_VERSION = 1;   // bump when an old save would no longer load correctly
+function saveGame() {
+  if (G.state !== "build") return;
+  const g = {};
+  for (const k of SAVE_KEYS) g[k] = G[k];
+  saveJSON("yatd.save", { v: SAVE_VERSION, g, mod: G.levelMod && G.levelMod.id, log: G.log.slice(-40),
+    map: map.map(r => r.join("")), entrance: ENTRANCE, exit: EXIT, altars: ALTARS, shop: SHOP,
+    branched: BRANCHED, waves: WAVES, dragon: MONSTERS.D.name });
+}
+function savedGame() {
+  const s = loadJSON("yatd.save", null);
+  return s && s.v === SAVE_VERSION && s.g && Array.isArray(s.map) ? s : null;
+}
+let SAVED = savedGame();   // cached for drawTitle, which runs every frame
+function restoreGame(s) {
+  resetGame();             // a clean slate (this also drops the save, rewritten below)
+  s.map.forEach((row, y) => { for (let x = 0; x < MAPW; x++) map[y][x] = row[x]; });
+  ENTRANCE = s.entrance; EXIT = s.exit; ALTARS = s.altars; SHOP = s.shop; BRANCHED = s.branched;
+  WAVES.length = 0; WAVES.push(...s.waves);
+  setDragon(DRAGON_COLORS.find(d => d.name === s.dragon) || DRAGON_COLORS[0]);
+  Object.assign(G, s.g);
+  SEED = G.seed; rnd = mulberry32(SEED + 1000 * G.dlvl + G.wave);
+  G.levelMod = LEVEL_MODS.find(m => m.id === s.mod) || null;
+  G.log = s.log;
+  setFlow(); G.flowFly = computeFlow(null, true);
+  message("Welcome back, Keeper.  Wave " + (G.wave + 1) + " of Dlvl " + G.dlvl + " awaits.");
+  saveGame();
+}
+window.addEventListener("pagehide", saveGame);
+document.addEventListener("visibilitychange", () => { if (document.hidden) saveGame(); });
 let HISCORES = loadJSON("yatd.scores", []);   // top 10, best first; cached so drawTitle doesn't hit storage every frame
 // Bones, NetHack-style: dying leaves your ghost on that Dlvl, holding your
 // unused consumables.  A later run that reaches that Dlvl gets the ghost
@@ -1093,7 +1140,9 @@ function loadBones() {
   WAVES[ri(3, 8)].push({ t: "ghost", n: 1, gap: 1 });
 }
 function die(killer) {
-  G.state = "lost";
+  if (G.state === "lost") return;   // two leaks in one tick must not log two deaths
+  G.state = "lost"; G.lostAt = performance.now();
+  saveJSON("yatd.save", null);
   sfx("die");
   const entry = { score: G.score, dlvl: G.dlvl, wave: G.wave, killer: killer.name,
                   date: new Date().toISOString().slice(0, 10) };
@@ -1117,8 +1166,13 @@ function die(killer) {
   ]);
 }
 
+// red flash at the screen's edges when a leak costs HP
+const hurtEl = document.getElementById("hurt");
+hurtEl.addEventListener("animationend", () => hurtEl.classList.remove("on"));
+
 function startWave() {
   if (G.state !== "build" || G.wave >= WAVES.length) return;
+  saveGame();
   G.wave++;
   G.state = "wave";
   sfx("wave");
@@ -1411,6 +1465,14 @@ const towerDmg = (t) => Math.round(TOWERS[t.type].dmg * Math.pow(UPG_MULT, t.lvl
 const towerRange = (t) => TOWERS[t.type].range + UPG_RANGE * (Math.min(t.lvl, RANGE_CAP_LVL) - 1);
 const towerMaxCharges = (t) =>
   Math.round(TOWERS[t.type].maxCharges * Math.pow(1.5, t.lvl - 1));
+// between waves the archers gather arrows and the wands settle: each tower
+// gets back this share of its missing charges (not all -- a tower run dry
+// still starts the next wave behind)
+const RESTOCK_FRAC = 0.5;
+function restockTowers() {
+  for (const t of G.towers) if (TOWERS[t.type].maxCharges)
+    t.charges += (towerMaxCharges(t) - t.charges) * RESTOCK_FRAC;
+}
 const CHARGE_REGEN = 0.4;   // charges/sec -- ~1 every 2.5s while below max
 
 // the action menu for a given tile: an existing tower's upgrade/sell, or
@@ -1442,7 +1504,7 @@ function menuOptions(x, y) {
   if (SHOP && x === SHOP.x && y === SHOP.y && !towerAt(x, y)) {
     const opts = Object.keys(SHOP_ITEMS).filter(k => SHOP.stock[k] > 0).map((k, i) => ({
       key: String(i + 1),
-      label: "Buy " + SHOP_ITEMS[k].name + " ($" + shopPrice(k) + ", " + SHOP.stock[k] + " left)",
+      label: SHOP_ITEMS[k].name + " ($" + shopPrice(k) + ", " + SHOP.stock[k] + " left)",
       action: () => shopBuy(k), keepOpen: true, disabled: G.gold < shopPrice(k),
     }));
     return { opts };
@@ -1454,7 +1516,7 @@ function menuOptions(x, y) {
       const levelLocked = t.lvl >= playerMaxTowerLvl();
       const cost = upgradeCost(t);
       const label = levelLocked
-        ? "Upgrade to L" + (t.lvl + 1) + " (need player level " + (t.lvl + 1) + ")"
+        ? "Upgrade to L" + (t.lvl + 1) + " (need Lv " + (t.lvl + 1) + ")"
         : "Upgrade to L" + (t.lvl + 1) + " ($" + cost + ")";
       opts.push({ key: "u", label, action: () => upgradeTower(t), keepOpen: true,
                   disabled: levelLocked || G.gold < cost });
@@ -1469,7 +1531,7 @@ function menuOptions(x, y) {
     const ok = spec.kind === "trap" ? trapPlaceable(x, y) : buildable(x, y);
     if (!ok) continue;
     if (!G.unlocked[n]) {
-      opts.push({ key: String(n), label: "Unlock " + spec.ch + " " + spec.name + " ($" + spec.unlockCost + ", one-time)",
+      opts.push({ key: String(n), label: "Unlock " + spec.ch + " " + spec.name + " ($" + spec.unlockCost + ")",
                   action: () => unlockTower(n), keepOpen: true, disabled: G.gold < spec.unlockCost });
     } else {
       const cost = towerCost(n);
@@ -1479,13 +1541,22 @@ function menuOptions(x, y) {
   }
   return { tower: null, opts };
 }
-// menuOptions() plus how many header lines (a live stats readout, only
-// for an existing tower) sit above the option list -- drawMenu() and
+// menuOptions() plus how many header lines (two of live stats for an
+// existing tower, one of route preview for a building site) sit above the option list -- drawMenu() and
 // mousedown's click-hit-test both derive their line math from this SAME
 // function so they can never disagree about where an option line is
 function menuLayout(x, y) {
   const r = menuOptions(x, y);
-  return { ...r, headerLines: r.tower ? 1 : 0 };
+  return { ...r, headerLines: r.tower ? 2 : r.opts.length && buildable(x, y) ? 1 : 0 };
+}
+// index of the open menu's option on screen cell (sx,sy); -1 = in the box
+// but not on an option, -2 = outside the box
+function menuRowAt(sx, sy) {
+  const { opts, headerLines } = menuLayout(G.menu.x, G.menu.y);
+  const box = menuBox(G.menu.x, G.menu.y, Math.max(opts.length, 1) + headerLines);
+  if (sx < box.bx0 || sx >= box.bx0 + box.w || sy < box.by0 || sy >= box.by0 + box.h) return -2;
+  const i = sy - (box.by0 + 2 + headerLines);
+  return i >= 0 && i < opts.length ? i : -1;
 }
 
 /* ---------- combat ---------- */
@@ -1620,16 +1691,16 @@ function dropItem() {
   } else if (roll < 0.9) {
     G.inv.wand++;
     message(pick([
-      "You find a wand of cold!  [z]ap it to chill every monster.",
-      "A frost-rimed wand of cold clatters to the floor!  [z]ap it to chill every monster.",
-      "You pry a wand of cold loose!  [z]ap it to chill every monster.",
+      "You find a wand of cold!  [z]ap it to chill a crowd.",
+      "A frost-rimed wand of cold clatters to the floor!  [z]ap it to chill a crowd.",
+      "You pry a wand of cold loose!  [z]ap it to chill a crowd.",
     ]));
   } else {
     G.inv.charge++;
     message(pick([
-      "You find a wand of charging!  [c]harge to restore your towers.",
-      "A humming wand of charging survives the fight!  [c]harge to restore your towers.",
-      "You find a wand of charging, still crackling with energy!  [c]harge to restore your towers.",
+      "You find a wand of charging!  [c]harge to restore nearby towers.",
+      "A humming wand of charging survives the fight!  [c]harge to restore nearby towers.",
+      "You find a wand of charging, still crackling with energy!  [c]harge to restore nearby towers.",
     ]));
   }
 }
@@ -1656,18 +1727,17 @@ function resolveTargeting(x, y) {
   };
   if (kind === "scroll") {
     G.inv.scroll--;
-    let hit = 0;
-    for (const c of [...G.creeps]) {
-      if (!inRange(c)) continue;
+    sfx("fire");
+    const burned = G.creeps.filter(inRange);
+    // before the damage, so a kill's or level-up's own message wins
+    message(burned.length
+      ? "You read the scroll.  A pillar of flame erupts!"
+      : "You read the scroll, but nothing was close enough to burn.");
+    for (const c of burned) {
       const [cx, cy] = creepCell(c);
       splashFx(cx, cy, "#ff8850");
       damageCreep(c, 45, "fire");
-      hit++;
     }
-    sfx("fire");
-    message(hit
-      ? "You read the scroll.  A pillar of flame erupts!"
-      : "You read the scroll, but nothing was close enough to burn.");
   } else if (kind === "wand") {
     G.inv.wand--; sfx("zap");
     let hit = 0;
@@ -1746,6 +1816,7 @@ function offerSacrifice(x, y) {
 
 function usePotion() {
   if (G.inv.potion < 1) { message("You have no potions to quaff."); return; }
+  if (G.state !== "wave") { message("Your towers have nothing to hurry for.  Save it for a wave."); return; }
   G.inv.potion--;
   G.hasteUntil = G.time + 8;
   message(pick([
@@ -1920,7 +1991,7 @@ function updateCreeps(dt) {
         // never actually be seen reaching the stairs
         G.fx.push({ cells: [[ex, ey]], ch: m.ch, fg: "#ff5050", ttl: 0.35 });
         G.hp -= m.leak;
-        sfx("leak");
+        sfx("leak"); hurtEl.classList.add("on");
         message(pick([
           "The " + creepName(c) + " descends the stairs!  You lose " + m.leak + " HP.",
           "The " + creepName(c) + " slips past you and flees below!  You lose " + m.leak + " HP.",
@@ -2037,12 +2108,15 @@ function update(dt) {
     const bonus = 10 + G.wave * 2;
     sfx("clear");
     G.gold += bonus; G.score += 100 * G.wave * G.dlvl;
+    restockTowers();
     if (G.wave >= WAVES.length) {
       descend();   // no final level -- the dungeon goes down forever
+      saveGame();
       if (G.autoStart) startWave();
     } else {
       G.state = "build";
       setForesight();
+      saveGame();
       message(pick([
         "The dungeon falls silent.  Wave bonus: " + bonus + " zorkmids.",
         "The last echoes fade.  Wave bonus: " + bonus + " zorkmids.",
@@ -2075,22 +2149,64 @@ function drawMap() {
     put(x, MAPY + y, ch, TERRAIN_COLOR[g]);
   }
 }
-function drawRange(cx, cy, range, tint) {
+// `los`: only cells a tower at (cx,cy) can really hit, not through walls
+function drawRange(cx, cy, range, tint, los) {
   if (range <= 0) return;
   for (let y = 0; y < MAPH; y++) for (let x = 0; x < MAPW; x++) {
     if (map[y][x] === " ") continue;
-    if (Math.hypot(x - cx, y - cy) <= range) buf[MAPY + y][x].bg = tint;
+    if (Math.hypot(x - cx, y - cy) <= range && (!los || hasLineOfSight(cx, cy, x, y))) buf[MAPY + y][x].bg = tint;
   }
+}
+// the cells a ground monster will walk from < to >, read off a flow field
+function traceRoute(flow) {
+  const cells = [];
+  for (let c = ENTRANCE; c && cells.length < MAPW * MAPH; c = flow.next[c[1]][c[0]]) cells.push(c);
+  return cells;
+}
+// what a blocking tower on (x,y) would do to the route: { steps, flow }
+// (steps is Infinity if it would seal the stairs).  drawGame asks every
+// frame a build menu is open, so the last answer is kept until the tile
+// or the flow field changes.
+let routeMemo = null;
+function routeIfBuilt(x, y) {
+  if (!routeMemo || routeMemo.x !== x || routeMemo.y !== y || routeMemo.base !== G.flow) {
+    const flow = computeFlow([[x, y]]);
+    routeMemo = { x, y, base: G.flow, flow, steps: flow.dist[ENTRANCE[1]][ENTRANCE[0]] };
+  }
+  return routeMemo;
+}
+// tints the route, with brighter pulses running along it toward >
+function drawRoute(cells, dim, bright, bg) {
+  const head = Math.floor(performance.now() / 70);
+  cells.forEach(([x, y], i) => {
+    const g = map[y][x];
+    if (g !== "." && g !== "#") return;
+    if (g === ".") buf[MAPY + y][x].bg = bg;   // a lone dot is too faint to follow
+    buf[MAPY + y][x].fg = ((head - i) % 16 + 16) % 16 < 3 ? bright : dim;
+  });
 }
 function drawGame() {
   clearBuf();
   drawMap();
 
+  // tile being considered for a build: preview the route as it WOULD be
+  const site = G.menu && buildable(G.menu.x, G.menu.y) ? G.menu : null;
+  if (site) {
+    const after = routeIfBuilt(site.x, site.y);
+    if (isFinite(after.steps)) drawRoute(traceRoute(after.flow), "#a08030", "#ffd860", "#241c08");
+  } else if (G.showRoute && G.state === "build") drawRoute(traceRoute(G.flow), "#5f8f45", "#b8f080", "#12200e");
+
   // range preview: only meaningful once a menu is open on an existing tower
   const hx = G.cursor.on ? G.cursor.x : G.hover.x;
   const hy = G.cursor.on ? G.cursor.y : G.hover.y;
   const menuTower = G.menu && towerAt(G.menu.x, G.menu.y);
-  if (menuTower) drawRange(menuTower.x, menuTower.y, towerRange(menuTower), "#12241a");
+  if (menuTower) drawRange(menuTower.x, menuTower.y, towerRange(menuTower), "#12241a", true);
+  // before you buy: the range of the option under the mouse (else the Archer's)
+  if (site) {
+    const opts = menuLayout(site.x, site.y).opts, o = opts[menuRowAt(G.hover.x, MAPY + G.hover.y)] || opts[0];
+    drawRange(site.x, site.y, TOWERS[o.key].range, "#12241a", true);
+    buf[MAPY + site.y][site.x].bg = "#3a4a3a";
+  }
   if (G.targeting) drawRange(hx, hy, G.targeting.radius, "#2a1a1a");
   // a hovered tile that looks empty but is reserved by a creep mid-step
   // (see creepReserves) would otherwise refuse a build with no visible
@@ -2108,6 +2224,10 @@ function drawGame() {
     const fg = (empty || cracked) ? "#4a4a3a" : (t.lvl === 1 ? spec.fg : bright);
     const picked = G.menu && G.menu.x === t.x && G.menu.y === t.y;
     put(t.x, MAPY + t.y, spec.ch, fg, picked ? "#243024" : undefined);
+    // damaged walls, besieged towers and half-picked traps show what's left
+    const hpFrac = spec.hp ? t.hp / towerMaxHp(t) : spec.siegeHp ? t.siegeHp / towerMaxSiegeHp(t)
+                                                  : t.trapHp / towerMaxTrapHp(t);
+    if (hpFrac < 1) putBar(t.x, MAPY + t.y, hpFrac, "#c89030");
   }
   for (const c of G.creeps) {
     const [x, y] = creepCell(c);
@@ -2119,6 +2239,8 @@ function drawGame() {
     // an elite ("greater") monster so it reads as dangerous at a glance
     const bg = trait(c, "flies") && towerAt(x, y) ? "#241a30" : c.elite ? "#3a2e08" : undefined;
     put(x, MAPY + y, m.ch, fg, bg);
+    const hp = c.hp / c.maxHp;
+    if (hp < 1 && !isSubmerged(c)) putBar(x, MAPY + y, hp, hp > 0.6 ? "#50c850" : hp > 0.3 ? "#d8c040" : "#e85040");
   }
   for (const f of G.fx)
     for (const [x, y] of f.cells)
@@ -2132,16 +2254,14 @@ function drawGame() {
 
   // message line -- a trailing "--More--" (NetHack's own wording) renders
   // in reverse video, same as the real thing, instead of plain text
-  const fade = G.msgAge > 6 ? "#4a6a4a" : "#d8e8c8";
-  const moreTag = "--More--";
-  if (G.msg.endsWith(moreTag)) {
-    const body = G.msg.slice(0, -moreTag.length);
-    text(0, 0, body.slice(0, COLS), fade);
-    const mx = Math.min(COLS - moreTag.length, body.length);
-    for (let i = 0; i < moreTag.length; i++) put(mx + i, 0, moreTag[i], "#0a120a", "#c8e8b8");
-  } else {
-    text(0, 0, G.msg.slice(0, COLS), fade);
-  }
+  const fresh = G.msgAge <= 6 || G.paused;
+  const fade = fresh ? "#d8e8c8" : "#4a6a4a";
+  // a long message wraps down over the map, as NetHack's does, until it ages
+  const lines = wrapText(G.msg, COLS).slice(0, fresh ? 3 : 1);
+  lines.forEach((s, i) => text(0, i, i ? s.padEnd(COLS) : s, fade, i ? "#0a120a" : undefined));
+  const moreTag = "--More--", lastLine = lines.length - 1;
+  if (lines[lastLine].endsWith(moreTag))
+    text(lines[lastLine].length - moreTag.length, lastLine, moreTag, "#0a120a", "#c8e8b8");
 
   // status lines
   const spd = G.speed > 1 ? "  x" + G.speed : "";
@@ -2151,17 +2271,17 @@ function drawGame() {
     ("Dlvl:" + G.dlvl + "  $:" + G.gold + "  HP:" + G.hp + "(" + G.maxHp + ")  Wave:" +
      G.wave + "/" + WAVES.length + "  Lv:" + G.plevel + "  Kills:" + G.kills + "  Score:" + G.score +
      spd + auto).padEnd(COLS).slice(0, COLS), "#c8d8b8");
+  const hpAt = ("Dlvl:" + G.dlvl + "  $:" + G.gold + "  ").length;
+  if (G.hp <= G.maxHp / 2)
+    text(hpAt, 22, "HP:" + G.hp + "(" + G.maxHp + ")", G.hp <= G.maxHp / 4 ? "#ff5040" : "#e8c040");
   if (G.paused) {
     const paused = "*** PAUSED ***";
     text(COLS - paused.length, 22, paused, "#ffe850");
   }
 
-  const spaceHint = G.state === "wave"
-    ? (G.paused ? "SPACE:resume" : "SPACE:pause")
-    : "SPACE:start wave";
-  let l2 = "Click a tile for options   " + spaceHint + "   i:inv  ?:help";
+  let l2 = G.targeting ? "Click a tile to aim" : "Click a tile for options";
   // build phase: the next wave's foresight hint replaces the generic one
-  if (G.state === "build" && G.foresight) l2 = G.foresight + "   " + spaceHint;
+  if (G.state === "build" && G.foresight && !G.targeting) l2 = G.foresight;
   // hovered monster info takes priority over the generic hint
   if (hy >= 0 && hy < MAPH) {
     const c = G.creeps.find(c => {
@@ -2173,13 +2293,30 @@ function drawGame() {
       (hastened(c, G.creeps.filter(a => !a.dead && trait(a, "aura"))) ? " (hastened)" : "") +
       "   (click for lore)";
   }
-  text(0, 23, l2.padEnd(COLS).slice(0, COLS), "#8aa87a");
+  const btns = uiButtons();
+  text(0, 23, l2.padEnd(COLS).slice(0, btns[0].x - 1), "#8aa87a");
+  for (const b of btns) text(b.x, 23, b.label, hy === 23 - MAPY && hx >= b.x && hx < b.x + b.label.length ? "#ffffff" : "#c8e8b8", "#142014");
+
 
   if (G.overlay === "help") drawHelp();
   else if (G.overlay === "inv") drawInventory();
   else if (G.overlay === "log") drawLog();
   else if (G.lore) drawLore();
   else if (G.menu) drawMenu();
+}
+// clickable controls at the right of row 23, so the game is playable with
+// a mouse alone or by touch.  drawGame() and mousedown share this list.
+function uiButtons() {
+  const list = G.targeting
+    ? [{ label: "[ESC:cancel]", action: cancelTargeting }]
+    : [{ label: G.state === "build" ? "[SPACE:start]" : G.paused ? "[SPACE:go on]" : "[SPACE:pause]",
+         action: () => { setMenu(null); spaceAction(); } }];
+  list.push({ label: "[x" + G.speed + "]", action: () => { G.speed = G.speed >= 4 ? 1 : G.speed * 2; } },
+            { label: "[i]", action: () => setOverlay("inv") },
+            { label: "[?]", action: () => setOverlay("help") });
+  let x = COLS;
+  for (let i = list.length - 1; i >= 0; i--) { x -= list[i].label.length; list[i].x = x; x--; }
+  return list;
 }
 // word-wrap a string to fit within `w` columns -- used by drawLore() so
 // hand-written flavor text doesn't need manual line breaks
@@ -2232,14 +2369,17 @@ function overlayBox(x0, y0, w, h, title) {
   if (title) text(x0 + 2, y0, title, "#e8e850");
 }
 // screen-space box for the tile-action menu, positioned near the tile it's
-// for (below-right by default) but clamped to stay within the map rows
+// for (beside it, never over it) but clamped to stay within the map rows
 // (1..21, never over the status bar) and columns -- both drawMenu() and
 // the mousedown click-hit-test use this SAME function, so they always
 // agree on where the menu's option lines actually are
 function menuBox(x, y, n) {
-  const w = 36, h = n + 3;
+  const w = 38, h = n + 3;
   const sx = x, sy = MAPY + y;
-  const bx0 = Math.max(0, Math.min(COLS - w, sx + 2));
+  // stand clear of the tile, by 7 cells where there's room, so its range
+  // preview stays visible: to the right if that fits, else to the left
+  const right = Math.min(COLS - w, sx + 7);
+  const bx0 = right >= sx + 2 ? right : Math.max(0, sx - 6 - w);
   const by0 = Math.max(1, Math.min(22 - h, sy - 1));
   return { bx0, by0, w, h };
 }
@@ -2254,14 +2394,19 @@ function drawMenu() {
   if (tower) {
     const spec = TOWERS[tower.type];
     const durability = spec.siegeHp
-      ? "  dur:" + Math.ceil(tower.siegeHp) + "/" + towerMaxSiegeHp(tower)
-      : spec.trapHp ? "  dur:" + Math.ceil(tower.trapHp) + "/" + towerMaxTrapHp(tower) : "";
-    const stat = spec.hp
-      ? "hp:" + Math.ceil(tower.hp) + "/" + towerMaxHp(tower)
-      : "dmg:" + towerDmg(tower) + "  rng:" + towerRange(tower).toFixed(1) +
-        (spec.maxCharges ? "  chg:" + Math.floor(tower.charges) + "/" + towerMaxCharges(tower) : "") +
-        durability;
-    text(bx0 + 2, row, stat, "#8aa87a");
+      ? "dur:" + Math.ceil(tower.siegeHp) + "/" + towerMaxSiegeHp(tower)
+      : spec.trapHp ? "dur:" + Math.ceil(tower.trapHp) + "/" + towerMaxTrapHp(tower) : "";
+    text(bx0 + 2, row, spec.hp ? "hp:" + Math.ceil(tower.hp) + "/" + towerMaxHp(tower)
+      : "dmg:" + towerDmg(tower) + "  rng:" + towerRange(tower).toFixed(1), "#8aa87a");
+    row++;
+    text(bx0 + 2, row, (spec.maxCharges ? "chg:" + Math.floor(tower.charges) + "/" + towerMaxCharges(tower) + "  " : "") +
+      durability, "#8aa87a");
+    row++;
+  } else if (headerLines) {
+    const now = G.flow.dist[ENTRANCE[1]][ENTRANCE[0]], then = routeIfBuilt(x, y).steps;
+    text(bx0 + 2, row, !isFinite(then) ? "Blocking here would seal the stairs."
+      : then === now ? "Route stays " + now + " steps." : "Route " + now + " -> " + then + " steps",
+      !isFinite(then) ? "#e85040" : then > now ? "#ffd860" : "#8aa87a");
     row++;
   }
   if (!opts.length) {
@@ -2290,8 +2435,8 @@ function drawHelp() {
     "Each level's dragon resists a random element -- mix",
     "your damage types, one tower type won't always win.",
     "ITEMS: r fire  q haste  z cold  c charge  i inv",
-    "KEYS: SPACE wave/pause  a auto  g walls  m sound  ^P log  R restart",
-    "      hjkl/arrows+ENTER cursor  + - speed",
+    "KEYS: SPACE wave/pause  a auto  + - speed  ^P log  R restart",
+    "      hjkl/arrows+ENTER cursor  v route  g walls  m sound",
     "Below lies the Amulet of Yendor.  Hold the stairs, Keeper.",
     "~30 monsters, phasing in/out by dungeon level. Some fly,",
     "submerge, split, steal, pray, smash towers, or disarm",
@@ -2346,11 +2491,13 @@ function drawLog() {
   overlayBox(x0, y0, w, h);
   text(x0 + 2, y0, "----------------- Message Log -----------------", "#e8e850");
   const rows = h - 4;
-  const lines = G.log.slice(-rows);
+  const lines = G.log.slice(-rows).flatMap(s => wrapText(s, w - 4)).slice(-rows);
   lines.forEach((s, i) => text(x0 + 2, y0 + 2 + i, s.slice(0, w - 4), "#9ac88a"));
   text(x0 + 2, y0 + h - 1, "Ctrl-P or ESC to close", "#6a8a6a");
 }
 
+const NEW_GAME_ROW = 21;   // title screen's "new game" line, when there's a save to abandon
+function leaveTitle(fresh) { if (SAVED && !fresh) restoreGame(SAVED); else resetGame(); }
 function drawTitle() {
   clearBuf();
   drawMap();
@@ -2373,7 +2520,9 @@ function drawTitle() {
       " killed by " + (h.killer.length > 20 ? h.killer.slice(0, 20) : h.killer.padEnd(20))), 16, "#6a8a6a");
   }
   if (Math.floor(G.time * 1.5) % 2 === 0)
-    drawCentered(["-- press any key to descend --"], 19, "#e8e850");
+    drawCentered([SAVED ? "-- press any key to resume: Dlvl " + SAVED.g.dlvl + ", wave " + (SAVED.g.wave + 1) + " --"
+                        : "-- press any key to descend --"], 19, "#e8e850");
+  if (SAVED) drawCentered(["[N] abandon it and start a new game"], NEW_GAME_ROW, "#8aa87a");
   drawCentered(["dungeon seed " + SEED + "  |  every game is a new dungeon"], 20, "#3a5a3a");
 }
 // NetHack's own tombstone (the "rip" art from its topten.c), drawn as ONE
@@ -2436,7 +2585,7 @@ function drawLost() {
   drawCentered(wrapText(inv.length
     ? "You were carrying " + inv.join(", ") + ", unused."
     : "You were carrying nothing but regrets.", 76).slice(0, 2), 21, "#8aa87a");
-  drawCentered(["-- press R to try again --"], 23, "#e8e850");
+  drawCentered(["-- press R or click to try again --"], 23, "#e8e850");
 }
 
 /* ---------- input ---------- */
@@ -2453,74 +2602,83 @@ canvas.addEventListener("mousemove", (e) => {
   G.hover.x = x; G.hover.y = y; G.cursor.on = false;
 });
 canvas.addEventListener("mousedown", (e) => {
-  if (G.state === "title") { resetGame(); return; }
-  if (G.state === "lost") return;
-  const [x, y] = cellFromEvent(e);
-  G.hover.x = x; G.hover.y = y;   // keep the range-preview in sync with the click
-  if (y < 0 || y >= MAPH) return;
-
-  // targeting (a scroll/wand being aimed) takes priority over everything
-  // else -- a click anywhere on the map picks the impact point
-  if (G.targeting) { resolveTargeting(x, y); return; }
-
-  // a lore popup, like an overlay, absorbs the click that closes it
-  // rather than also opening whatever's underneath
-  if (G.lore) { setLore(null); return; }
-
-  // clicking an item's row in the inventory screen uses it directly,
-  // same as pressing its hotkey would -- clicking anywhere else in the
-  // overlay still just closes it (falls through to toggleMenu() below)
-  if (G.overlay === "inv") {
-    const sx = x, sy = MAPY + y;
-    const { x0, w } = INV_BOX;
-    if (sx >= x0 && sx < x0 + w) {
-      const item = invLayout().find(it => sy === it.row0 || sy === it.row1);
-      if (item) { setOverlay(null); item.action(); return; }
-    }
-    setOverlay(null);
+  if (G.state === "title") { leaveTitle(cellFromEvent(e)[1] + MAPY === NEW_GAME_ROW); return; }
+  if (G.state === "lost") {   // not at once: you were probably mid-click when it happened
+    if (performance.now() - G.lostAt > 1500) resetGame();
     return;
   }
+  const [x, y] = cellFromEvent(e);
+  G.hover.x = x; G.hover.y = y; G.cursor.on = false;   // aim and preview where you clicked
+  const onMap = y >= 0 && y < MAPH;
 
-  // clicking a tile with a live creep on it (and no tower -- a tower's
-  // upgrade/sell menu takes priority, e.g. a flying creep sharing a
-  // tower's cell) shows that monster's lore instead of the build menu a
-  // creep-occupied buildable tile would otherwise show (which would just
-  // read "Nothing can be built here" anyway, since occupied tiles aren't
-  // buildable)
+  // popups first, and each absorbs the click that closes it.  Order
+  // matters: whatever is drawn on top must be what the click hits.
+  if (G.confirm) { setConfirm(false); message("Never mind."); return; }
+  if (G.overlay === "inv") {
+    // clicking an item's row uses it, same as pressing its hotkey
+    const sy = MAPY + y, { x0, w } = INV_BOX;
+    const item = x >= x0 && x < x0 + w && invLayout().find(it => sy === it.row0 || sy === it.row1);
+    setOverlay(null);
+    if (item) item.action();
+    return;
+  }
+  if (G.overlay) { setOverlay(null); return; }
+  if (G.lore) { setLore(null); return; }
+
+  if (MAPY + y === 23) {
+    const b = uiButtons().find(b => x >= b.x && x < b.x + b.label.length);
+    if (b) b.action();
+    return;
+  }
+  if (!onMap) return;
+
+  // aiming a scroll/wand: a click anywhere on the map picks the spot
+  if (G.targeting) { resolveTargeting(x, y); return; }
+
+  // a click inside the open menu's box runs whichever option line it
+  // landed on (or nothing, on the title/border/footer).  This comes
+  // before the monster check below: the box is drawn over the monsters.
+  if (G.menu) {
+    const i = menuRowAt(x, MAPY + y);
+    if (i >= 0) {
+      const opt = menuLayout(G.menu.x, G.menu.y).opts[i];
+      opt.action();
+      if (!opt.keepOpen) setMenu(null);
+    }
+    if (i > -2) return;
+  }
+
+  // a live creep shows its lore instead of a build menu, unless a tower
+  // shares the cell (a flyer overhead) -- the tower's menu wins there
   if (!towerAt(x, y)) {
     const c = G.creeps.find(c => {
       const [cx, cy] = creepCell(c);
       return !c.dead && cx === x && cy === y;
     });
-    if (c) { setLore(c.type); return; }
+    if (c) { setMenu(null); setLore(c.type); return; }
   }
 
-  // a click inside the currently-open menu's box runs whichever option
-  // line it landed on (or does nothing, if it hit the title/border/
-  // footer rather than an option) -- either way it does NOT also
-  // re-trigger the toggle-menu logic below
-  if (G.menu) {
-    const { opts, headerLines } = menuLayout(G.menu.x, G.menu.y);
-    const box = menuBox(G.menu.x, G.menu.y, Math.max(opts.length, 1) + headerLines);
-    const sx = x, sy = MAPY + y;
-    if (sx >= box.bx0 && sx < box.bx0 + box.w && sy >= box.by0 && sy < box.by0 + box.h) {
-      const lineIdx = sy - (box.by0 + 2 + headerLines);
-      if (lineIdx >= 0 && lineIdx < opts.length) {
-        const opt = opts[lineIdx];
-        opt.action();
-        if (!opt.keepOpen) setMenu(null);
-      }
-      return;
-    }
-  }
   toggleMenu(x, y);
 });
 // open the tile-action menu, or close it if it's already open for this
 // exact tile (a second click/ENTER on the same spot toggles it closed)
 function toggleMenu(x, y) {
   if (G.menu && G.menu.x === x && G.menu.y === y) { setMenu(null); return; }
-  if (G.overlay) { setOverlay(null); return; }
   setMenu({ x, y });
+}
+
+// SPACE, or its button: start the wave, or pause/resume it
+function spaceAction() {
+  if ((G.menu || G.targeting || G.lore) && G.autoPaused) return; // an open popup governs the pause, not SPACE
+  if (G.state === "build") { startWave(); return; }
+  if (G.state === "wave") {
+    G.paused = !G.paused;
+    message(G.paused ? "Time stands still.  (SPACE to resume)" : "Time flows once more.");
+  }
+}
+function cancelTargeting() {
+  const kind = G.targeting.kind; setTargeting(null);
+  message("You decide against it, for now.  (" + (kind === "scroll" ? "scroll" : "wand") + " unused)"); // "wand" covers both cold and charging
 }
 
 const DIRS = {
@@ -2529,10 +2687,18 @@ const DIRS = {
   y: [-1, -1], u2: [1, -1], b: [-1, 1], n: [1, 1],
 };
 window.addEventListener("keydown", (e) => {
-  if (e.key === " ") e.preventDefault();
-  if (G.state === "title") { resetGame(); return; }
+  // a bare modifier, or a browser shortcut like Ctrl-R, is not a command
+  if (/^(Shift|Control|Alt|AltGraph|Meta|CapsLock)$/.test(e.key) || e.metaKey || e.altKey ||
+      (e.ctrlKey && e.key.toLowerCase() !== "p")) return;
+  if (e.key === " " || e.key.startsWith("Arrow")) e.preventDefault();
+  if (G.state === "title") { leaveTitle(e.key.toLowerCase() === "n"); return; }
   if (G.state === "lost") {
     if (e.key === "r" || e.key === "R") resetGame();
+    return;
+  }
+  if (G.confirm) {
+    setConfirm(false);
+    if (e.key.toLowerCase() === "y") resetGame(); else message("Never mind.");
     return;
   }
   // overlays (help / inventory / message log) toggle regardless of state,
@@ -2570,8 +2736,7 @@ window.addEventListener("keydown", (e) => {
   // can still be moved to aim without a mouse
   if (G.targeting) {
     if (e.key === "Escape") {
-      const kind = G.targeting.kind; setTargeting(null);
-      message("You decide against it, for now.  (" + (kind === "scroll" ? "scroll" : "wand") + " unused)"); // "wand" covers both cold and charging
+      cancelTargeting();
       return;
     }
     if (e.key === "Enter") { if (G.cursor.on) resolveTargeting(G.cursor.x, G.cursor.y); return; }
@@ -2591,13 +2756,7 @@ window.addEventListener("keydown", (e) => {
 
   switch (e.key) {
     case " ":
-      if ((G.menu || G.targeting || G.lore) && G.autoPaused) return; // pause state is governed by the open menu/targeting/lore, not SPACE
-      if (G.state === "build") { startWave(); return; }
-      if (G.state === "wave") {
-        G.paused = !G.paused;
-        message(G.paused ? "Time stands still.  (SPACE to resume)" : "Time flows once more.");
-      }
-      return;
+      spaceAction(); return;
     case "m": MUTED = !MUTED; saveJSON("yatd.muted", MUTED);
       message(MUTED ? "You can no longer hear anything." : "You can hear again."); return;
     case "g": G.decGraphics = !G.decGraphics;
@@ -2612,7 +2771,11 @@ window.addEventListener("keydown", (e) => {
     case "q": usePotion(); return;
     case "z": beginWand(); return;
     case "c": beginCharge(); return;
-    case "R": resetGame(); return;
+    case "v": G.showRoute = !G.showRoute;
+      message(G.showRoute ? "You sense the monsters' path." : "The monsters' path fades from your mind."); return;
+    case "R":
+      if (!G.wave && G.dlvl === 1 && !G.towers.length) { resetGame(); return; }
+      setConfirm(true); message("Really abandon this game and start over? [yn] (n)"); return;
     case "Enter":
       if (G.cursor.on) toggleMenu(G.cursor.x, G.cursor.y);
       return;

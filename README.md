@@ -40,6 +40,17 @@ particular first dungeon (the seed is shown on the title screen).
 Some levels fork: a second corridor gives monsters two routes to the
 stairs, so you have to maze both (or wall one off and defend the other).
 
+While you build, the route monsters will take is lit up on the map. Open
+a tile's menu and you'll see that tower's range and how the route would
+change ("Route 143 -> 151 steps"). Press `v` to hide the route.
+
+Your run is saved between waves, so you can close the tab and pick it up
+from the title screen. If you leave mid-wave, you resume at the start of
+that wave. Dying deletes the save.
+
+The buttons at the bottom right start or pause a wave, change speed, and
+open your pack or help, so you can play with just a mouse or by touch.
+
 ## Items
 
 Slain monsters sometimes drop loot: piles of zorkmids, `?` scrolls of
@@ -86,7 +97,7 @@ and coasting on it later.
 **Only the Archer and Dirt Wall are available from a fresh game** — the
 cheap, no-refund maze-shaping basics. Every other tower type has to be
 unlocked first with a one-time gold payment — the
-tile-action menu shows `Unlock <tower> ($cost, one-time)` in place of
+tile-action menu shows `Unlock <tower> ($cost)` in place of
 the normal build option on any tile where that tower could go, and
 paying it adds the type to your toolkit for the rest of the run (it
 never re-locks, and survives descending to the next dungeon level —
@@ -271,6 +282,8 @@ while deciding what to build.
 - `Ctrl-P` message log (like NetHack's `^P`) · `?` help · `Escape` closes
   whatever overlay or menu is open
 - `g` toggles box-drawing walls (NetHack's DECgraphics) vs. classic `|` and `-`
+- `v` shows or hides the monsters' route while building
+- `R` starts over (asks first)
 - `m` toggles sound (synthesized blips, nothing downloaded)
 - `a` auto-start waves · `+`/`-` game speed · `R` restart
 
