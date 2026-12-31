@@ -592,6 +592,9 @@ const TOWERS = {
   6: { ch: "%", name: "Dirt Wall", cost: 8, range: 0, cd: 0,
        kind: "wall", blocks: true, hp: 25, fg: "#8a6a4a",
        desc: "cheap, pure obstacle -- monsters chip through it over time" },
+  7: { ch: "~", name: "Elbereth", cost: 14, unlockCost: 45, range: 0, cd: 0,
+       kind: "ward", blocks: false, fg: "#d8b0ff",
+       desc: "an engraving ON the corridor -- turns each monster back once, until it smudges" },
 };
 // No enchant ceiling: towers can go as high as your player level, which
 // itself has no ceiling (see xpForLevel). Range is the one stat that stops
@@ -968,7 +971,7 @@ const G = {
   menu: null,                          // { x, y } tile whose action menu is open
   targeting: null,                     // { kind, radius } while aiming a scroll/wand
   lore: null,                          // creep type key whose lore popup is open
-  confirm: false,                      // waiting for y/n on "Really restart?"
+  confirm: null,                       // function to run if a [yn] prompt gets a y
   showRoute: true,                     // build phase: draw the way monsters will walk (v toggles)
   cursor: { x: 40, y: 10, on: false },
   hover: { x: -1, y: -1 },
@@ -1009,8 +1012,8 @@ function setOverlay(name) { G.overlay = name; syncPause(); }
 function setMenu(m) { G.menu = m; syncPause(); }
 function setTargeting(t) { G.targeting = t; syncPause(); }
 function setLore(type) { G.lore = type; syncPause(); }
-// "Really restart?" -- R is one shift-slip away from r(ead)
-function setConfirm(on) { G.confirm = on; syncPause(); }
+// a [yn] prompt: `yes` runs on 'y', anything else cancels
+function setConfirm(yes) { G.confirm = yes; syncPause(); }
 
 function resetGame() {
   saveJSON("yatd.save", null); SAVED = null;
@@ -1022,12 +1025,13 @@ function resetGame() {
   G.state = "build"; G.gold = 40; G.hp = 20; G.wave = 0;
   G.score = 0; G.kills = 0; G.xp = 0; G.plevel = 1; G.unlocked = { 1: true, 6: true };
   G.towers = []; G.creeps = []; G.fx = []; G.log = [];
-  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null; G.confirm = false;
+  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null; G.confirm = null;
   G.speed = 1; G.autoStart = false; G.overlay = null; G.paused = false; G.autoPaused = false;
   setFlow();          // no towers on a fresh level, but keeps shape consistent
   G.flowFly = computeFlow(null, true); // static per level -- only walls/rock stop flyers
   message(ALTARS.length || SHOP || BRANCHED ? "You enter the Dungeons of Doom." + levelNotes() + "  Press SPACE."
                                 : "You enter the Dungeons of Doom.  Build towers, then press SPACE.");
+  G.god = pick(GODS); G.prayTimeout = 3; G.prayWarned = false;   // like NetHack's 300 turns: not right away
   loadBones();
   setForesight();
 }
@@ -1052,7 +1056,7 @@ function descend() {
   const refund = G.towers.reduce((sum, t) => sum + Math.floor(t.spent * DESCEND_REFUND_MULT), 0);
   G.gold += refund;
   G.towers = []; G.creeps = []; G.fx = [];
-  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null; G.confirm = false;
+  G.spawnQueue = []; G.menu = null; G.targeting = null; G.lore = null; G.confirm = null;
   G.hp = Math.min(G.maxHp, G.hp + Math.round(G.maxHp * 0.25));
   setFlow();
   G.flowFly = computeFlow(null, true);
@@ -1092,7 +1096,7 @@ function saveJSON(k, v) {
 // over deletes the save: like NetHack's, it's a bookmark, not an undo.
 // Every G field that must survive a reload belongs in SAVE_KEYS.
 const SAVE_KEYS = ["gold", "hp", "maxHp", "dlvl", "wave", "score", "kills", "xp", "plevel", "unlocked", "inv",
-  "towers", "bones", "seed", "time", "altarReadyAt", "foresight", "autoStart", "speed", "decGraphics", "showRoute"];
+  "towers", "bones", "seed", "time", "altarReadyAt", "foresight", "god", "prayTimeout", "autoStart", "speed", "decGraphics", "showRoute"];
 const SAVE_VERSION = 1;   // bump when an old save would no longer load correctly
 function saveGame() {
   if (G.state !== "build") return;
@@ -1376,13 +1380,13 @@ function creepProgress(c) {
 function buildTower(type, x, y) {
   const spec = TOWERS[type];
   if (!G.unlocked[type]) { message("You haven't learned to conjure a " + spec.name + " yet."); return false; }
-  const ok = spec.kind === "trap" ? trapPlaceable(x, y) : buildable(x, y);
+  const ok = !spec.blocks ? trapPlaceable(x, y) : buildable(x, y);
   if (!ok) {
     // give a specific reason when a creep (not terrain) is the blocker --
     // it can render as an empty tile mid-step (see creepReserves), so a
     // generic refusal would look like a bug rather than a timing issue
-    message(spec.kind === "trap"
-      ? "Traps only work laid across open corridor or a doorway."
+    message(!spec.blocks
+      ? "That only works laid across open corridor or a doorway."
       : creepReserves(x, y)
         ? "There's a monster standing there -- wait a beat and try again."
         : "You cannot build there.");
@@ -1405,7 +1409,8 @@ function buildTower(type, x, y) {
   sfx("build");
   if (spec.blocks) { setFlow(); evictCreepsFrom(x, y, snaps); }
   const article = /^[aeiou]/i.test(spec.name) ? "an" : "a";
-  message(pick([
+  if (spec.kind === "ward") message("You engrave \"Elbereth\" in the dust.");
+  else message(pick([
     "You conjure " + article + " " + spec.name + ".",
     article[0].toUpperCase() + article.slice(1) + " " + spec.name + " rises from the stone.",
     "You set " + article + " " + spec.name + " in place.",
@@ -1526,9 +1531,9 @@ function menuOptions(x, y) {
     return { tower: t, opts };
   }
   const opts = [];
-  for (let n = 1; n <= 6; n++) {
+  for (let n = 1; TOWERS[n]; n++) {
     const spec = TOWERS[n];
-    const ok = spec.kind === "trap" ? trapPlaceable(x, y) : buildable(x, y);
+    const ok = !spec.blocks ? trapPlaceable(x, y) : buildable(x, y);
     if (!ok) continue;
     if (!G.unlocked[n]) {
       opts.push({ key: String(n), label: "Unlock " + spec.ch + " " + spec.name + " ($" + spec.unlockCost + ")",
@@ -1784,6 +1789,68 @@ function rechargeTowersNear(x, y, radius) {
   return restored;
 }
 
+/* ---------- Elbereth and prayer ---------- */
+// Elbereth (TOWERS[7]): a monster stepping onto the engraving turns and
+// flees toward '<', back through your towers.  Each monster heeds a given
+// engraving once, and every scare may smudge it (1 in 7, as in NetHack;
+// enchanting makes it last), so it buys time and never holds a corridor.
+// As in NetHack, '@' humans ignore it.  So does anything with a goal:
+// greed and purpose are blinding.  Flyers can read it too.
+const wardTime = (t) => 2.5 + 0.5 * t.lvl;
+function scare(c, secs) {
+  c.goal = { kind: "flee", x: ENTRANCE[0], y: ENTRANCE[1], until: G.time + secs };
+}
+function readEngraving(c, m) {
+  const t = towerAt(c.x, c.y);
+  if (!t || TOWERS[t.type].kind !== "ward" || m.ch === "@") return;
+  if (!c.read) c.read = [];
+  if (c.read.includes(t)) return;
+  c.read.push(t);
+  scare(c, wardTime(t));
+  G.fx.push({ cells: [[c.x, c.y]], ch: "!", fg: TOWERS[t.type].fg, ttl: 0.3 });
+  if (rnd() < 1 / (7 * t.lvl)) {
+    G.towers = G.towers.filter(o => o !== t);   // never blocked, so the flow field stands
+    message("The " + creepName(c) + " scuffs the engraving as it flees.  \"Elbexeth\" scares no one.");
+  } else if (!t.used) { t.used = true; message("The " + creepName(c) + " reads the engraving and turns to flee!"); }
+}
+// Prayer: once per PRAY_TIMEOUT waves or so, a Keeper in real trouble can
+// ask for help: full HP, and every monster but the boss flees a while.
+// Pray too soon and you anger your god.  This is the way back from one
+// bad wave, so falling into trouble pauses the game to say so.
+const GODS = ["Tyr", "Odin", "Loki", "Anhur", "Thoth", "Ptah", "Mitra", "Crom", "Set", "Mars", "Quetzalcoatl"];
+const PRAY_TIMEOUT = [8, 14], PRAY_SCARE = 4;
+const inTrouble = () => G.hp <= G.maxHp / 3;
+function warnTrouble() {
+  if (G.state !== "wave" || !inTrouble() || G.prayWarned) return;
+  G.prayWarned = true;
+  message("You hear the howling of the CwnAnnwn...  " + (G.prayTimeout > 0
+    ? G.god + " has not forgotten your last prayer." : "Only " + G.god + " can help you now. (p to pray)") + "  --More--");
+  G.paused = true; G.autoPaused = false;
+}
+function pray() {
+  setConfirm(null);
+  const heard = G.prayTimeout <= 0;
+  if (heard && inTrouble()) {
+    G.hp = G.maxHp;
+    for (const c of G.creeps) if (!c.dead && !MONSTERS[c.type].boss && (!c.goal || c.goal.kind === "flee")) scare(c, PRAY_SCARE);
+    message("You begin praying to " + G.god + ".  You are surrounded by a shimmering light.  You feel much better.");
+    sfx("level");
+  } else if (heard) {
+    message("You feel that " + G.god + " is well-pleased.  It seems a waste of a prayer.");
+  } else {
+    for (const t of G.towers) if (t.charges) t.charges /= 2;
+    message("You feel that " + G.god + " is displeased.  (You prayed too soon.)  Your towers falter.");
+    G.prayTimeout += 3;
+    return;
+  }
+  G.prayTimeout = ri(...PRAY_TIMEOUT);
+  if (!G.menu && !G.targeting) { G.paused = false; G.autoPaused = false; }
+}
+function askPray() {
+  if (inTrouble() && G.prayTimeout <= 0) { pray(); return; }
+  setConfirm(pray); message("Are you sure you want to pray? [yn] (n)");
+}
+
 /* ---------- altars ---------- */
 // Rare (ALTAR_CHANCE per level, at most one): an `_` altar on room floor.
 // Any monster slain on or next to it (8-neighborhood) is a sacrifice;
@@ -1809,7 +1876,8 @@ function offerSacrifice(x, y) {
     () => { const g = 10 + 5 * G.dlvl; G.gold += g; message("A gift of " + g + " zorkmids glitters on the altar!"); },
     () => { G.hasteUntil = Math.max(G.hasteUntil, G.time + 5);
             message("You feel the touch of your god.  Your towers quicken!  (5s)"); },
-    () => message("You have a feeling of reconciliation."),
+    () => { G.prayTimeout = Math.max(0, G.prayTimeout - 4);   // sacrifice appeases, as in NetHack
+            message("You have a feeling of reconciliation.  " + G.god + " may hear you sooner."); },
     () => message("You have a feeling of inadequacy."),
   ])();
 }
@@ -1867,7 +1935,7 @@ function updateTowers(dt) {
   const hasteMul = G.time < G.hasteUntil ? 0.5 : 1;   // potion of haste
   for (const t of G.towers) {
     const spec = TOWERS[t.type];
-    if (spec.kind === "wall") continue; // pure obstacle, no combat behavior
+    if (spec.kind === "wall" || spec.kind === "ward") continue; // pure obstacle, no combat behavior
     if (spec.maxCharges) {
       const max = towerMaxCharges(t);
       if (t.charges < max) t.charges = Math.min(max, t.charges + CHARGE_REGEN * dt);
@@ -1998,8 +2066,10 @@ function updateCreeps(dt) {
           "The " + creepName(c) + " reaches the stairs and is gone!  You lose " + m.leak + " HP.",
         ]));
         if (G.hp <= 0) { G.hp = 0; die({ name: creepName(c), fg: m.fg, boss: m.boss }); }
+        else warnTrouble();
         break;
       }
+      if (!c.goal) readEngraving(c, m);
       advanceTarget(c);
       // a goal walled off mid-wave is abandoned: back to the Amulet
       if (c.nx === c.x && c.ny === c.y && c.goal) { c.goal = null; advanceTarget(c); }
@@ -2109,6 +2179,7 @@ function update(dt) {
     sfx("clear");
     G.gold += bonus; G.score += 100 * G.wave * G.dlvl;
     restockTowers();
+    G.prayTimeout = Math.max(0, G.prayTimeout - 1); G.prayWarned = false;
     if (G.wave >= WAVES.length) {
       descend();   // no final level -- the dungeon goes down forever
       saveGame();
@@ -2311,6 +2382,7 @@ function uiButtons() {
     ? [{ label: "[ESC:cancel]", action: cancelTargeting }]
     : [{ label: G.state === "build" ? "[SPACE:start]" : G.paused ? "[SPACE:go on]" : "[SPACE:pause]",
          action: () => { setMenu(null); spaceAction(); } }];
+  if (inTrouble() && G.prayTimeout <= 0 && !G.targeting) list.unshift({ label: "[pray]", action: askPray });
   list.push({ label: "[x" + G.speed + "]", action: () => { G.speed = G.speed >= 4 ? 1 : G.speed * 2; } },
             { label: "[i]", action: () => setOverlay("inv") },
             { label: "[?]", action: () => setOverlay("help") });
@@ -2396,7 +2468,8 @@ function drawMenu() {
     const durability = spec.siegeHp
       ? "dur:" + Math.ceil(tower.siegeHp) + "/" + towerMaxSiegeHp(tower)
       : spec.trapHp ? "dur:" + Math.ceil(tower.trapHp) + "/" + towerMaxTrapHp(tower) : "";
-    text(bx0 + 2, row, spec.hp ? "hp:" + Math.ceil(tower.hp) + "/" + towerMaxHp(tower)
+    text(bx0 + 2, row, spec.kind === "ward" ? "scares for " + wardTime(tower) + "s, smudges 1 in " + 7 * tower.lvl
+      : spec.hp ? "hp:" + Math.ceil(tower.hp) + "/" + towerMaxHp(tower)
       : "dmg:" + towerDmg(tower) + "  rng:" + towerRange(tower).toFixed(1), "#8aa87a");
     row++;
     text(bx0 + 2, row, (spec.maxCharges ? "chg:" + Math.floor(tower.charges) + "/" + towerMaxCharges(tower) + "  " : "") +
@@ -2425,23 +2498,23 @@ function drawHelp() {
     "--------------------- YATD Help ---------------------",
     "Click a tile (or ENTER on the cursor) for a menu of",
     "what to do there. Monsters route live, no fixed path.",
-    " 1 / Archer            $18  bolts, limited arrows -- free from start",
+    " 1 / Archer            $18  bolts, limited arrows -- free",
     " 2 0 Acid Blob         $25  splash, blocks, LOS -- unlock $40",
     " 3 { Frost Fountain    $20  slows, blocks, LOS -- unlock $35",
     " 4 ^ Fire Trap         $15  ON the corridor #  -- unlock $30",
     " 5 \\ Wand of Lightning $30  arcs to 2 more     -- unlock $70",
-    " 6 % Dirt Wall         $8   pure block, hp -- free from start",
+    " 6 % Dirt Wall         $8   pure block, hp        -- free",
+    " 7 ~ Elbereth          $14  scares, ON corridor # -- unlock $45",
     "Enchant towers in the menu -- as high as your Lv (kill XP).",
     "Each level's dragon resists a random element -- mix",
     "your damage types, one tower type won't always win.",
+    "HP low?  p prays.  Not too often: your god keeps count.",
     "ITEMS: r fire  q haste  z cold  c charge  i inv",
     "KEYS: SPACE wave/pause  a auto  + - speed  ^P log  R restart",
     "      hjkl/arrows+ENTER cursor  v route  g walls  m sound",
     "Below lies the Amulet of Yendor.  Hold the stairs, Keeper.",
-    "~30 monsters, phasing in/out by dungeon level. Some fly,",
-    "submerge, split, steal, pray, smash towers, or disarm",
-    "traps -- click any monster to read its lore. D is always",
-    "the wave-10 boss.",
+    "Some monsters fly, dive, split, steal or smash towers:",
+    "click one for its lore.  D is the wave-10 boss.",
   ];
   lines.forEach((s, i) => text(x0 + 2, y0 + i + 1, s, "#c8e8b8"));
 }
@@ -2613,7 +2686,7 @@ canvas.addEventListener("mousedown", (e) => {
 
   // popups first, and each absorbs the click that closes it.  Order
   // matters: whatever is drawn on top must be what the click hits.
-  if (G.confirm) { setConfirm(false); message("Never mind."); return; }
+  if (G.confirm) { setConfirm(null); message("Never mind."); return; }
   if (G.overlay === "inv") {
     // clicking an item's row uses it, same as pressing its hotkey
     const sy = MAPY + y, { x0, w } = INV_BOX;
@@ -2697,8 +2770,9 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (G.confirm) {
-    setConfirm(false);
-    if (e.key.toLowerCase() === "y") resetGame(); else message("Never mind.");
+    const yes = G.confirm;
+    setConfirm(null);
+    if (e.key.toLowerCase() === "y") yes(); else message("Never mind.");
     return;
   }
   // overlays (help / inventory / message log) toggle regardless of state,
@@ -2771,11 +2845,12 @@ window.addEventListener("keydown", (e) => {
     case "q": usePotion(); return;
     case "z": beginWand(); return;
     case "c": beginCharge(); return;
+    case "p": askPray(); return;
     case "v": G.showRoute = !G.showRoute;
       message(G.showRoute ? "You sense the monsters' path." : "The monsters' path fades from your mind."); return;
     case "R":
       if (!G.wave && G.dlvl === 1 && !G.towers.length) { resetGame(); return; }
-      setConfirm(true); message("Really abandon this game and start over? [yn] (n)"); return;
+      setConfirm(resetGame); message("Really abandon this game and start over? [yn] (n)"); return;
     case "Enter":
       if (G.cursor.on) toggleMenu(G.cursor.x, G.cursor.y);
       return;

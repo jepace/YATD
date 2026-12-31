@@ -285,7 +285,7 @@ only) vs. when full browser verification is still warranted.
 7. **More tower variety.** `)` Hired adventurer (blocks the corridor,
    melees, has HP like the dirt wall but actually fights back, monsters
    attack it — no LOS needed, it's melee), `"` Amulet shrine (aura buff
-   to adjacent towers, no attack of its own). We're at 6 of a soft cap of
+   to adjacent towers, no attack of its own). We're at 7 of a soft cap of
    7 (hotkeys 1–9 would still fit on the status line if that cap needs to
    move); pick a glyph from unused NetHack object-class punctuation,
    never a letter (see the process note above).
@@ -310,6 +310,9 @@ only) vs. when full browser verification is still warranted.
 12. **Difficulty settings.** Title-screen choice: Tourist (easy) /
     Valkyrie (normal) / Wizard (hard) mapping to starting HP/gold and
     `waveHpScale`/`dlvlMul` slope.
+
+**Shipped:** prayer (`p`) and Elbereth (tower 7), as ways back from one
+bad wave. In bot runs, Elbereth is about break-even: situational.
 
 **Tried, not shipped:** a flatter wave budget curve (10 x 1.38^(w-1)
 instead of 8 x 1.5^(w-1)), to soften runs that lose all 20 HP in one late

@@ -51,6 +51,15 @@ that wave. Dying deletes the save.
 The buttons at the bottom right start or pause a wave, change speed, and
 open your pack or help, so you can play with just a mouse or by touch.
 
+## Prayer
+
+When your HP falls to a third or less, you hear the howling of the
+CwnAnnwn and the game pauses. Press `p` to pray: your god restores your
+HP and sends the monsters fleeing for a few seconds. Then you must wait
+8 to 14 waves before praying again. Pray too soon and you anger your god,
+and your towers lose half their charges. Sacrifices at an altar can
+shorten the wait.
+
 ## Items
 
 Slain monsters sometimes drop loot: piles of zorkmids, `?` scrolls of
@@ -88,6 +97,7 @@ ever ambiguous about what it is.
 | `4` | `^`   | Fire Trap         | $15  | $30    | Burns monsters — place ON the corridor |
 | `5` | `\`   | Wand of Lightning | $30  | $70    | Arcs to 2 more targets after the first |
 | `6` | `%`   | Dirt Wall         | $8   | free   | Pure obstacle, no offense — see below |
+| `7` | `~`   | Elbereth          | $14  | $45    | Engraved ON the corridor: turns each monster back once, until it smudges |
 
 Prices above are Dlvl 1 baseline — every build and enchant costs more
 the deeper you descend (gold you're still holding onto by Dlvl 5 buys
@@ -283,7 +293,7 @@ while deciding what to build.
   whatever overlay or menu is open
 - `g` toggles box-drawing walls (NetHack's DECgraphics) vs. classic `|` and `-`
 - `v` shows or hides the monsters' route while building
-- `R` starts over (asks first)
+- `p` prays · `R` starts over (asks first)
 - `m` toggles sound (synthesized blips, nothing downloaded)
 - `a` auto-start waves · `+`/`-` game speed · `R` restart
 

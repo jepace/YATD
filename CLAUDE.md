@@ -122,7 +122,7 @@ The `<script>` is organized top-to-bottom in sections (marked with
      block). Both can now target tiles monsters actually walk over — see
      section 4.
 
-3. **Data tables** — `TOWERS` (1–6, keyed by hotkey; glyphs are always
+3. **Data tables** — `TOWERS` (1–7, keyed by hotkey; glyphs are always
    NetHack object-class punctuation — `/` `0` `{` `^` `\` `%` — never a
    letter, since letters are reserved for monsters), `MONSTERS` (~30
    entries, keyed by a descriptive id string — `rat`, `jackal`, `troll`,
@@ -423,6 +423,23 @@ The `<script>` is organized top-to-bottom in sections (marked with
    in the altar section, because `genLevel()` first runs at load, before
    the altar section's declarations would exist. Steering monsters past
    an altar with your maze is the intended play.
+
+   **Prayer (`p`) and Elbereth (`TOWERS[7]`):** the recovery tools, in
+   the section above the altars. `inTrouble()` is HP at or below a third.
+   Falling into trouble calls `warnTrouble()`, which pauses once per wave
+   with the CwnAnnwn message. `pray()` in trouble with `G.prayTimeout` at 0
+   restores full HP and makes every non-boss monster without its own goal
+   flee for `PRAY_SCARE` seconds. The timeout is counted in waves, starts
+   at 3, resets to `PRAY_TIMEOUT` (8 to 14), and drops by 1 per wave
+   cleared (4 for an altar's "reconciliation"). Praying too soon halves
+   all tower charges and adds 3. `G.god` is random per game.
+   Elbereth is `kind: "ward"`: non-blocking, placed like a trap.
+   `readEngraving()` runs when a creep steps onto a cell: it flees for
+   `wardTime(t)`, once per creep per engraving, and the engraving smudges
+   1 time in 7 per level. `@` and any creep with a goal ignore it. Both
+   reuse the `flee` goal through `scare()`. The build menu loops while
+   `TOWERS[n]` exists, so an 8th tower needs no menu change.
+   `setConfirm(fn)` is the shared [yn] prompt.
 
    **Shops (`@`, rarer than altars):** `placeShop()` runs right after
    `placeAltar()` with `SHOP_CHANCE` (0.15) and the same placement rules,
