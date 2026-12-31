@@ -250,9 +250,9 @@ only) vs. when full browser verification is still warranted.
    the title screen, rank on the tombstone; ghost bones from Dlvl 2 down).
 2. ~~Sound via WebAudio~~: shipped (`sfx()` recipes, `m` mutes).
 3. ~~Lich haste aura~~: shipped (`aura: 3`, 1.3x).
-4. **Level topology variety.** Partly shipped: `carveBranch()` gives
-   about 16% of levels a second route. Still open: a big open-cavern
-   generator. Also shipped alongside: rare shops and wave foresight.
+4. ~~Level topology variety~~: shipped: `carveBranch()` gives
+   about 16% of levels a second route. The Gnomish
+   Mines add open caverns (`buildCave()`). Also shipped alongside: rare shops and wave foresight.
 
 ## Medium
 

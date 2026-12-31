@@ -424,6 +424,21 @@ The `<script>` is organized top-to-bottom in sections (marked with
    the altar section's declarations would exist. Steering monsters past
    an altar with your maze is the intended play.
 
+   **The Gnomish Mines (`CAVE`):** module-level `null | "mines" |
+   "town"`, set by `genLevel(kind)`; `descend()` gets the kind from
+   `caveKind(dlvl)`. `G.minesAt` (Dlvl 2 to 4, seeded) starts
+   `MINES_LEVELS` (2) cave levels, the last being Minetown, with a
+   guaranteed altar and shop. From Dlvl 6 any level has a
+   `DEEP_CAVE_CHANCE`. `buildCave()` smooths noise with a cellular
+   automaton, with rock ridges from alternate sides to force a winding
+   route of at least `CAVE_MIN_ROUTE` steps; it fills unreachable pockets
+   and returns 0 if `<` and `>` don't connect. `path` is its BFS route.
+   There are no corridors or doors, so `trapPlaceable` accepts floor in a
+   cave. `creepCell` never drifts a creep off a trap it stands on. Pool
+   entries with `mines: true` only spawn in caves, where each wave leads
+   with one. Kills in a cave pay `CAVE_BOUNTY` (gold and XP),
+   because its route is shorter. Caves use `CAVE_COLOR`; `wallGlyph` joins cave walls only along open floor.
+
    **Prayer (`p`) and Elbereth (`TOWERS[7]`):** the recovery tools, in
    the section above the altars. `inTrouble()` is HP at or below a third.
    Falling into trouble calls `warnTrouble()`, which pauses once per wave
@@ -876,7 +891,7 @@ loss balance). When that's asked for:
 `window.G` (live state, including `G.flow`/`G.flowFly`) and `window.YATD`
 (API: `buildTower`, `upgradeTower`, `sellTower`, `startWave`, `resetGame`,
 `buildable`, `trapPlaceable`, `towerAt`, `path`, `map`, `wouldSealPath`,
-`getEntrance()`, `getExit()`, `getFlow()`, `getFlowFly()`) are exposed as
+`getEntrance()`, `getExit()`, `getFlow()`, `getFlowFly()`, `getCave()`) are exposed as
 test hooks — keep them working. `getEntrance`/`getExit`/`getFlow`/
 `getFlowFly` are functions, not plain properties, because
 `ENTRANCE`/`EXIT`/`G.flow`/`G.flowFly` are wholesale *reassigned* (not

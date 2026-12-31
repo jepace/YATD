@@ -51,6 +51,17 @@ that wave. Dying deletes the save.
 The buttons at the bottom right start or pause a wave, change speed, and
 open your pack or help, so you can play with just a mouse or by touch.
 
+## The Gnomish Mines
+
+Somewhere between Dlvl 2 and 4 you break into the Gnomish Mines: two
+levels of open cavern with no corridors or doors, so the maze is entirely
+yours to build. Traps and Elbereth go on open floor there. Expect gnomes
+and dwarves, led by their lords and kings: gnomes disarm traps, and
+dwarf lords and kings smash towers too. The second level is Minetown,
+which always has an altar and a shop. The Mines are rich, so kills there
+pay 30% more. Deep in the dungeon, below Dlvl 5,
+you may stumble into more caverns.
+
 ## Prayer
 
 When your HP falls to a third or less, you hear the howling of the
