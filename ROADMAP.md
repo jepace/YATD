@@ -314,6 +314,9 @@ only) vs. when full browser verification is still warranted.
 **Shipped:** prayer (`p`) and Elbereth (tower 7), as ways back from one
 bad wave. In bot runs, Elbereth is about break-even: situational.
 
+**Shipped:** a pet (`G.pet`). It fills the "hired adventurer that
+melees" slot, so that tower idea is probably redundant now.
+
 **Tried, not shipped:** a flatter wave budget curve (10 x 1.38^(w-1)
 instead of 8 x 1.5^(w-1)), to soften runs that lose all 20 HP in one late
 wave. It looked better on 16 seeds, but not on 24 fresh ones.

@@ -572,7 +572,7 @@ function evictCreepsFrom(x, y, snaps) {
     if (!c.dead && !trait(c, "flies") && c.nx === x && c.ny === y) advanceTarget(c);
 }
 const buildable = (x, y) =>
-  map[y] && map[y][x] === "." && !towerAt(x, y) && !creepReserves(x, y);
+  map[y] && map[y][x] === "." && !towerAt(x, y) && !creepReserves(x, y) && !petAt(x, y);
 // a cave has no corridors, so there traps go on open floor
 const trapPlaceable = (x, y) => {
   const g = map[y] && map[y][x];
@@ -1130,6 +1130,7 @@ function resetGame() {
   message(ALTARS.length || SHOP || BRANCHED ? "You enter the Dungeons of Doom." + levelNotes() + "  Press SPACE."
                                 : "You enter the Dungeons of Doom.  Build towers, then press SPACE.");
   G.minesAt = ri(2, 4); G.god = pick(GODS); G.prayTimeout = 3; G.prayWarned = false;   // like NetHack's 300 turns: not right away
+  newPet();
   loadBones();
   setForesight();
 }
@@ -1159,6 +1160,9 @@ function descend() {
   setFlow();
   G.flowFly = computeFlow(null, true);
   G.state = "build";
+  let petNote = "";
+  if (G.pet) settlePet();
+  else if (rnd() < STRAY_CHANCE) { newPet(); petNote = "  A stray " + petRank(G.pet) + " follows you down.  You call it " + G.pet.name + "."; }
   loadBones();
   setForesight();
   const refundMsg = refund ? "  Your abandoned towers dissolve into (+" + refund + " zorkmids)." : "";
@@ -1170,7 +1174,7 @@ function descend() {
       "You descend to Dlvl " + G.dlvl + "...  the air grows colder and the dark feels less empty.",
       "You descend to Dlvl " + G.dlvl + "...  the walls press closer here.",
       "You descend to Dlvl " + G.dlvl + "...  something ancient stirs below.",
-    ])) + levelNotes() + refundMsg);
+    ])) + levelNotes() + petNote + refundMsg);
 }
 // arrival flavor for this level's rare features
 function levelNotes() {
@@ -1196,7 +1200,7 @@ function saveJSON(k, v) {
 // over deletes the save: like NetHack's, it's a bookmark, not an undo.
 // Every G field that must survive a reload belongs in SAVE_KEYS.
 const SAVE_KEYS = ["gold", "hp", "maxHp", "dlvl", "wave", "score", "kills", "xp", "plevel", "unlocked", "inv",
-  "towers", "bones", "seed", "time", "altarReadyAt", "foresight", "minesAt", "god", "prayTimeout", "autoStart", "speed", "decGraphics", "showRoute"];
+  "towers", "bones", "seed", "time", "altarReadyAt", "foresight", "pet", "minesAt", "god", "prayTimeout", "autoStart", "speed", "decGraphics", "showRoute"];
 const SAVE_VERSION = 1;   // bump when an old save would no longer load correctly
 function saveGame() {
   if (G.state !== "build") return;
@@ -1222,6 +1226,7 @@ function restoreGame(s) {
   G.levelMod = LEVEL_MODS.find(m => m.id === s.mod) || null;
   G.log = s.log;
   setFlow(); G.flowFly = computeFlow(null, true);
+  if (!s.g.pet && !("pet" in s.g)) settlePet();   // a save from before pets: the new one needs a spot on this map
   message("Welcome back, Keeper.  Wave " + (G.wave + 1) + " of Dlvl " + G.dlvl + " awaits.");
   saveGame();
 }
@@ -1488,6 +1493,7 @@ function buildTower(type, x, y) {
     // generic refusal would look like a bug rather than a timing issue
     message(!spec.blocks
       ? "That only works laid across open corridor or a doorway."
+      : petAt(x, y) ? "You stop.  " + G.pet.name + " is in the way!"
       : creepReserves(x, y)
         ? "There's a monster standing there -- wait a beat and try again."
         : "You cannot build there.");
@@ -1645,6 +1651,7 @@ function menuOptions(x, y) {
                   action: () => buildTower(n, x, y), disabled: G.gold < cost });
     }
   }
+  if (canPost(x, y)) opts.push({ key: "f", label: "Post " + G.pet.name + " here", action: () => postPet(x, y) });
   return { tower: null, opts };
 }
 // menuOptions() plus how many header lines (two of live stats for an
@@ -1888,6 +1895,112 @@ function rechargeTowersNear(x, y, radius) {
     }
   }
   return restored;
+}
+
+/* ---------- your pet ---------- */
+// One little dog or kitten per game, drawn in reverse video (NetHack's
+// hilite_pet).  It guards a post: it attacks monsters within PET_LEASH of
+// it, and each bite stops a non-boss to fight for a moment.  Monsters want
+// the stairs, not the pet, so only ones it bit in the last PET_GRUDGE
+// seconds bite back.  Badly hurt, it breaks off and goes back to its post
+// until it has healed: a big enough foe can still kill it on the way.  Kills make it grow.  If it
+// dies, a stray may follow you down a later staircase.
+const PET_LEASH = 6, PET_SPEED = 5, PET_HOLD = 0.5, PET_BITE_BACK = 2.2, PET_GRUDGE = 1.5, STRAY_CHANCE = 0.5;
+const PETS = {   // dogs are sturdier and bite harder; cats are quick and can catch flyers
+  dog: { ch: "d", ranks: ["little dog", "dog", "large dog"], hp: 26, dmg: 5, cd: 0.9, fliers: false,
+         names: ["Hachi", "Idefix", "Slasher", "Sirius", "Fido", "Rex"] },
+  cat: { ch: "f", ranks: ["kitten", "housecat", "large cat"], hp: 20, dmg: 3, cd: 0.5, fliers: true,
+         names: ["Morris", "Tabby", "Whiskers", "Schroedinger", "Mog", "Tom"] },
+};
+const petRank = (p) => PETS[p.kind].ranks[p.lvl >= 7 ? 2 : p.lvl >= 4 ? 1 : 0];
+const petMaxHp = (p) => Math.round(PETS[p.kind].hp * Math.pow(1.3, p.lvl - 1));
+const petDmg = (p) => Math.round(PETS[p.kind].dmg * Math.pow(1.3, p.lvl - 1));
+const petKillsFor = (lvl) => Math.round(5 * (Math.pow(1.6, lvl - 1) - 1) / 0.6);   // total kills to BE this level
+const petAt = (x, y) => !!G.pet && G.pet.x === x && G.pet.y === y;
+function newPet() {
+  const kind = pick(["dog", "cat"]);
+  G.pet = { kind, name: pick(PETS[kind].names), lvl: 1, kills: 0 };
+  settlePet();
+}
+// arriving on a level: healed, and posted on floor a little way down the route
+function settlePet() {
+  const rt = traceRoute(G.flow);
+  const [x, y] = rt.slice(6).find(([a, b]) => map[b][a] === ".") || rt[1];
+  Object.assign(G.pet, { x, y, post: [x, y], hp: petMaxHp(G.pet), cd: 0, t: 0, resting: false });
+}
+const canPost = (x, y) => !!G.pet && terrainWalkable(x, y) && !(towerAt(x, y) && TOWERS[towerAt(x, y).type].blocks) &&
+  !["<", ">", "@"].includes(map[y][x]) && !(G.pet.post[0] === x && G.pet.post[1] === y);
+function postPet(x, y) {
+  const p = G.pet;
+  p.post = [x, y];
+  if (G.state === "build") { p.x = x; p.y = y; }   // plenty of time to walk there
+  message(pick(["You whistle.  " + p.name + " will guard that spot.", p.name + " pads over and settles down to watch."]));
+}
+// first step of the shortest walk from the pet to a cell where done(x, y),
+// through cells allowed(x, y); null if there's none or it's already there
+function petStepTo(done, allowed) {
+  const p = G.pet, from = new Map([[p.x + "," + p.y, null]]), q = [[p.x, p.y]];
+  for (let h = 0; h < q.length; h++) {
+    const [x, y] = q[h];
+    if (done(x, y)) {
+      let c = q[h], prev;
+      while ((prev = from.get(c.join())) && !(prev[0] === p.x && prev[1] === p.y)) c = prev;
+      return prev ? c : null;
+    }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const X = x + dx, Y = y + dy, k = X + "," + Y, t = towerAt(X, Y);
+      if (from.has(k) || !terrainWalkable(X, Y) || (t && TOWERS[t.type].blocks) || !allowed(X, Y)) continue;
+      from.set(k, q[h]); q.push([X, Y]);
+    }
+  }
+  return null;
+}
+function updatePet(dt) {
+  const p = G.pet;
+  if (!p || G.state !== "wave") return;
+  const spec = PETS[p.kind], max = petMaxHp(p), [px, py] = p.post;
+  const beside = (c, x, y) => { const [cx, cy] = creepCell(c); return Math.max(Math.abs(cx - x), Math.abs(cy - y)) <= 1; };
+  const live = G.creeps.filter(c => !c.dead && !isSubmerged(c));
+  const biters = live.filter(c => c.petFoe > G.time && beside(c, p.x, p.y));
+  p.hp -= biters.reduce((sum, c) => sum + MONSTERS[c.type].leak, 0) * PET_BITE_BACK * Math.pow(1.2, G.dlvl - 1) * dt;
+  if (p.hp <= 0) {
+    G.pet = null;
+    deathFx(p.x, p.y, "#d8e8c8");
+    message(p.name + " is killed by the " + creepName(biters[0]) + "!  You have a sad feeling for a moment, then it passes.");
+    return;
+  }
+  if (!biters.length) p.hp = Math.min(max, p.hp + max * 0.04 * dt);
+  if (p.hp < max * 0.35) p.resting = true; else if (p.hp > max * 0.7) p.resting = false;
+  p.cd -= dt;
+  const prey = live.filter(c => {
+    const [x, y] = creepCell(c);
+    // like NetHack's, it knows better than to bite a dragon until full grown
+    if (MONSTERS[c.type].boss && p.lvl < 7) return false;
+    return (spec.fliers || !trait(c, "flies")) && Math.hypot(x - px, y - py) <= PET_LEASH;
+  });
+  const target = prey.filter(c => beside(c, p.x, p.y)).sort((a, b) => creepProgress(a) - creepProgress(b))[0];
+  if (target && p.cd <= 0 && !p.resting) {
+    p.cd = spec.cd; target.petFoe = G.time + PET_GRUDGE;
+    if (!MONSTERS[target.type].boss) target.waitUntil = G.time + PET_HOLD;
+    damageCreep(target, petDmg(p));
+    if (target.dead) {
+      p.kills++;
+      if (p.kills >= petKillsFor(p.lvl + 1)) {
+        const was = petRank(p);
+        p.lvl++; p.hp += petMaxHp(p) - max;
+        if (!G.paused) message(petRank(p) === was ? p.name + " looks stronger!  (level " + p.lvl + ")"
+                                                  : p.name + " grows up into a " + petRank(p) + "!");
+      }
+    }
+  }
+  if (target && !p.resting) { p.t = 0; return; }
+  p.t += PET_SPEED * dt;
+  if (p.t < 1) return;
+  p.t -= 1;
+  const step = (!p.resting && prey.length &&
+      petStepTo((x, y) => prey.some(c => beside(c, x, y)), (x, y) => Math.hypot(x - px, y - py) <= PET_LEASH)) ||
+    petStepTo((x, y) => x === px && y === py, () => true);
+  if (step) [p.x, p.y] = step;
 }
 
 /* ---------- Elbereth and prayer ---------- */
@@ -2271,6 +2384,7 @@ function update(dt) {
   }
   updateTowers(dt);
   updateCreeps(dt);
+  updatePet(dt);
   updateWalls(dt);
   updateSiege(dt);
 
@@ -2381,7 +2495,7 @@ function drawGame() {
   // before you buy: the range of the option under the mouse (else the Archer's)
   if (site) {
     const opts = menuLayout(site.x, site.y).opts, o = opts[menuRowAt(G.hover.x, MAPY + G.hover.y)] || opts[0];
-    drawRange(site.x, site.y, TOWERS[o.key].range, "#12241a", true);
+    drawRange(site.x, site.y, o.key === "f" ? PET_LEASH : TOWERS[o.key].range, "#12241a", true);
     buf[MAPY + site.y][site.x].bg = "#3a4a3a";
   }
   if (G.targeting) drawRange(hx, hy, G.targeting.radius, "#2a1a1a");
@@ -2418,6 +2532,11 @@ function drawGame() {
     put(x, MAPY + y, m.ch, fg, bg);
     const hp = c.hp / c.maxHp;
     if (hp < 1 && !isSubmerged(c)) putBar(x, MAPY + y, hp, hp > 0.6 ? "#50c850" : hp > 0.3 ? "#d8c040" : "#e85040");
+  }
+  if (G.pet) {
+    const p = G.pet, max = petMaxHp(p);
+    put(p.x, MAPY + p.y, PETS[p.kind].ch, "#0a120a", p.resting ? "#8a9a7a" : "#d8e8c8");
+    if (p.hp < max) putBar(p.x, MAPY + p.y, p.hp / max, p.hp < max * 0.35 ? "#e02010" : "#208020");
   }
   for (const f of G.fx)
     for (const [x, y] of f.cells)
@@ -2464,6 +2583,7 @@ function drawGame() {
     const c = G.creeps.find(c => {
       const [x, y] = creepCell(c); return x === hx && y === hy;
     });
+    if (petAt(hx, hy)) l2 = "You see: " + petLine() + "  HP:" + Math.ceil(G.pet.hp) + "/" + petMaxHp(G.pet);
     if (c) l2 = "You see: " + creepName(c) + "  HP:" +
       Math.ceil(c.hp) + "/" + c.maxHp + (G.time < c.slowUntil ? " (chilled)" : "") +
       (c.goal && c.goal.kind === "flee" ? " (fleeing)" : "") + (c.loot ? " (laden)" : "") +
@@ -2561,12 +2681,13 @@ function menuBox(x, y, n) {
   const by0 = Math.max(1, Math.min(22 - h, sy - 1));
   return { bx0, by0, w, h };
 }
+const petLine = () => G.pet.name + ", " + petRank(G.pet) + " L" + G.pet.lvl;
 function drawMenu() {
   const { x, y } = G.menu;
   const { tower, opts, headerLines } = menuLayout(x, y);
   const { bx0, by0, w, h } = menuBox(x, y, Math.max(opts.length, 1) + headerLines);
   const title = tower ? TOWERS[tower.type].ch + " " + TOWERS[tower.type].name + " L" + tower.lvl
-                       : map[y][x] === "@" ? "@ Shopkeeper" : "Build here";
+                       : map[y][x] === "@" ? "@ Shopkeeper" : petAt(x, y) ? petLine() : "Build here";
   overlayBox(bx0, by0, w, h, title);
   let row = by0 + 2;
   if (tower) {
@@ -2589,7 +2710,8 @@ function drawMenu() {
     row++;
   }
   if (!opts.length) {
-    text(bx0 + 2, row, map[y][x] === "_" ? "Altar: slay monsters beside it."
+    text(bx0 + 2, row, petAt(x, y) ? "dmg:" + petDmg(G.pet) + "  kills:" + G.pet.kills + "  next:" + petKillsFor(G.pet.lvl + 1)
+      : map[y][x] === "_" ? "Altar: slay monsters beside it."
       : map[y][x] === "@" ? "\"Sold out!  Try the next level.\"" : "Nothing can be built here.", "#8a8a6a");
   } else {
     opts.forEach((o, i) => text(bx0 + 2, row + i, "[" + o.key + "] " + o.label,
@@ -2610,15 +2732,15 @@ function drawHelp() {
     " 4 ^ Fire Trap         $15  ON the corridor #  -- unlock $30",
     " 5 \\ Wand of Lightning $30  arcs to 2 more     -- unlock $70",
     " 6 % Dirt Wall         $8   pure block, hp        -- free",
-    " 7 ~ Elbereth          $14  scares, ON corridor # -- unlock $45",
+    " 7 ~ Elbereth          $14  scares, ON corridor -- unlock $45",
     "Enchant towers in the menu -- as high as your Lv (kill XP).",
-    "Each level's dragon resists a random element -- mix",
-    "your damage types, one tower type won't always win.",
+    "Each level's dragon resists a random element: mix towers.",
     "HP low?  p prays.  Not too often: your god keeps count.",
     "ITEMS: r fire  q haste  z cold  c charge  i inv",
     "KEYS: SPACE wave/pause  a auto  + - speed  ^P log  R restart",
     "      hjkl/arrows+ENTER cursor  v route  g walls  m sound",
     "Below lies the Amulet of Yendor.  Hold the stairs, Keeper.",
+    "Your pet (d or f, reversed) fights near its post: f in a menu.",
     "Some monsters fly, dive, split, steal or smash towers:",
     "click one for its lore.  D is the wave-10 boss.",
   ];

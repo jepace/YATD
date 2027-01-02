@@ -439,6 +439,19 @@ The `<script>` is organized top-to-bottom in sections (marked with
    with one. Kills in a cave pay `CAVE_BOUNTY` (gold and XP),
    because its route is shorter. Caves use `CAVE_COLOR`; `wallGlyph` joins cave walls only along open floor.
 
+   **Pet (`G.pet`, section `your pet`):** one dog or cat (`PETS`) per
+   game, drawn in reverse video. Fields: `kind, name, lvl, kills, x, y,
+   post, hp, cd, t, resting`. `updatePet(dt)` runs after `updateCreeps`.
+   It walks by its own small BFS (`petStepTo`), not the flow fields, and
+   hunts within `PET_LEASH` of its post. A bite holds a non-boss via
+   `c.waitUntil` and sets `c.petFoe`; only creeps with a live `petFoe`
+   bite back. (When every adjacent creep did, pets always died on Dlvl
+   1.) Below 35% HP it rests at its post until 70%. Only cats hit flyers,
+   and no pet touches the boss before level 7. `postPet()` is the menu's
+   `f` option: instant while building, on foot mid-wave. `settlePet()`
+   heals and places it on each level; after a death, `descend()` brings a
+   stray with `STRAY_CHANCE`. Blocking towers can't be built on it.
+
    **Prayer (`p`) and Elbereth (`TOWERS[7]`):** the recovery tools, in
    the section above the altars. `inTrouble()` is HP at or below a third.
    Falling into trouble calls `warnTrouble()`, which pauses once per wave

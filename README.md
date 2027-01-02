@@ -62,6 +62,18 @@ which always has an altar and a shop. The Mines are rich, so kills there
 pay 30% more. Deep in the dungeon, below Dlvl 5,
 you may stumble into more caverns.
 
+## Your pet
+
+You start with a little dog or a kitten, shown in reverse video so you
+can tell it from the monsters. It fights near its post and holds up
+whatever it bites. To move the post, open any tile's menu and press `f`.
+Dogs are tougher and bite harder; cats are quicker and can catch flyers.
+
+Kills make it grow (kitten, housecat, large cat). When badly hurt it goes
+back to its post to rest, so choose one behind your towers. It can die.
+If it does, a stray may follow you down a later staircase. It won't touch
+the dragon until it's fully grown.
+
 ## Prayer
 
 When your HP falls to a third or less, you hear the howling of the
